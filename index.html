@@ -1,0 +1,341 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ピアノ譜面台</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Shippori+Mincho+B1:wght@600;800&family=Zen+Kaku+Gothic+New:wght@400;500;700&display=swap" rel="stylesheet">
+<style>
+/* Plan: a piano seen from the bench. Lacquer-and-felt chrome, one column; the sheet is always paper-white and is the only large surface. */
+:root{--desk:#E7EAEE;--panel:#F5F6F8;--raised:#FFFFFF;--ink:#16181D;--muted:#5A616C;--line:#C9CED6;--felt:#A3202C;--on-felt:#FFFFFF;--brass:#8A6D2F;--paper:#FFFFFF;--paper-ink:#111318;--ok:#1F7A4D;--warn:#9A5B00;
+--display:"Shippori Mincho B1","Hiragino Mincho ProN","Yu Mincho",serif;--body:"Zen Kaku Gothic New","Hiragino Sans","Yu Gothic UI","Noto Sans JP",sans-serif}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){color-scheme:dark;--desk:#101114;--panel:#191B20;--raised:#22252B;--ink:#ECEDEF;--muted:#9BA2AD;--line:#353942;--felt:#DE5661;--on-felt:#16181D;--brass:#CDAA62;--paper:#E9E6DE;--ok:#5CC08E;--warn:#E0A84A}}
+:root[data-theme="dark"]{color-scheme:dark;--desk:#101114;--panel:#191B20;--raised:#22252B;--ink:#ECEDEF;--muted:#9BA2AD;--line:#353942;--felt:#DE5661;--on-felt:#16181D;--brass:#CDAA62;--paper:#E9E6DE;--ok:#5CC08E;--warn:#E0A84A}
+*{box-sizing:border-box}
+html{-webkit-text-size-adjust:100%}
+body{margin:0;background:var(--desk);color:var(--ink);font:400 15px/1.65 var(--body);font-feature-settings:"palt"}
+h1,h2,h3{font-family:var(--display);font-weight:800;text-wrap:balance;margin:0;line-height:1.3}
+button,input,select,textarea{font:inherit;color:inherit}
+:focus-visible{outline:2px solid var(--felt);outline-offset:2px}
+.wrap{max-width:860px;margin:0 auto;padding:0 16px}
+.btn{display:inline-flex;align-items:center;justify-content:center;gap:6px;min-height:40px;padding:0 14px;border:1px solid var(--line);border-radius:8px;background:var(--raised);font-weight:500;cursor:pointer;white-space:nowrap}
+.btn:disabled{opacity:.45;cursor:default}
+.btn.primary{background:var(--felt);border-color:var(--felt);color:var(--on-felt);font-weight:700}
+.btn.small{min-height:32px;padding:0 10px;font-size:13.5px}
+.note{color:var(--muted);font-size:13.5px;margin:0}
+[hidden]{display:none!important}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+
+<style>
+.mast{background:var(--panel)}
+.mast .wrap{display:flex;align-items:baseline;gap:4px 14px;flex-wrap:wrap;padding-top:14px;padding-bottom:10px}
+.mast h1{font-size:25px;letter-spacing:.06em}
+.mast p{margin:0;color:var(--muted);font-size:13px}
+/* the red felt strip and the tops of the keys */
+.keys{height:18px;border-top:4px solid var(--felt);background-color:#F3F0E9;background-size:84px 18px;
+background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='84' height='18'%3E%3Cg fill='none' stroke='%23b9b4a8'%3E%3Cpath d='M12 0v18M24 0v18M36 0v18M48 0v18M60 0v18M72 0v18M84 0v18'/%3E%3C/g%3E%3Cg fill='%2316181d'%3E%3Crect x='8' width='8' height='11'/%3E%3Crect x='20' width='8' height='11'/%3E%3Crect x='44' width='8' height='11'/%3E%3Crect x='56' width='8' height='11'/%3E%3Crect x='68' width='8' height='11'/%3E%3C/g%3E%3C/svg%3E")}
+</style>
+<header class="mast">
+  <div class="wrap">
+    <h1>ピアノ譜面台</h1>
+    <p>楽譜をひらく・音から起こす・A4で持ち出す</p>
+  </div>
+  <div class="keys" aria-hidden="true"></div>
+</header>
+
+<main class="wrap">
+
+<style>
+.tabs{display:grid;grid-template-columns:repeat(4,1fr);gap:0;margin:8px 0 0;border-bottom:1px solid var(--line)}
+.tabs button{min-height:44px;padding:6px 2px;border:0;border-bottom:3px solid transparent;background:none;color:var(--muted);font-weight:700;font-size:14px;cursor:pointer}
+.tabs button[aria-selected="true"]{color:var(--ink);border-bottom-color:var(--felt)}
+.panel{padding:12px 0 4px;display:flex;flex-direction:column;gap:10px}
+.find input{width:100%;min-height:44px;padding:6px 12px;border:1px solid var(--line);border-radius:8px;background:var(--raised)}
+.genres{display:flex;gap:6px;overflow-x:auto;padding:2px 2px 4px;margin:0 -2px;scrollbar-width:none}
+.genres::-webkit-scrollbar{display:none}
+.genres button{flex:none;min-height:36px;padding:0 13px;border:1px solid var(--line);border-radius:99px;background:var(--raised);font-size:13.5px;font-weight:500;cursor:pointer;white-space:nowrap}
+.genres button[aria-pressed="true"]{background:var(--ink);border-color:var(--ink);color:var(--desk);font-weight:700}
+.count{margin:0;font-size:13px;color:var(--muted);font-variant-numeric:tabular-nums}
+.songs{position:relative;list-style:none;margin:0;padding:0;max-height:min(44vh,330px);overflow-y:auto;overscroll-behavior:contain;border:1px solid var(--line);border-radius:10px;background:var(--raised)}
+.songs li{border-bottom:1px solid var(--line)}
+.songs li:last-child{border-bottom:0}
+.songs .gh{position:sticky;top:0;z-index:1;padding:3px 12px;background:var(--panel);font-size:12px;font-weight:700;color:var(--muted);letter-spacing:.04em}
+.song{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:0 8px;align-items:center;width:100%;min-height:50px;padding:7px 12px;border:0;background:none;text-align:left;cursor:pointer}
+.song b{font-family:var(--display);font-weight:800;font-size:15px;line-height:1.4}
+.song small{grid-column:1;font-size:12.5px;color:var(--muted);line-height:1.4;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.song .chip{grid-column:2;grid-row:1/3}
+.song[aria-current="true"]{box-shadow:inset 4px 0 0 var(--felt)}
+.song[aria-current="true"] b{color:var(--felt)}
+.chip{font-size:11.5px;font-weight:700;padding:1px 7px;border-radius:99px;border:1px solid var(--line);color:var(--muted);white-space:nowrap}
+.chip.level{border-color:var(--brass);color:var(--brass)}
+.note a{color:var(--ink)}
+</style>
+<nav class="tabs" role="tablist" aria-label="楽譜の入手方法">
+  <button role="tab" id="tab-library" aria-controls="panel-library" aria-selected="true">無料楽譜</button>
+  <button role="tab" id="tab-make" aria-controls="panel-make" aria-selected="false">音・動画から</button>
+  <button role="tab" id="tab-open" aria-controls="panel-open" aria-selected="false">ファイル</button>
+  <button role="tab" id="tab-mine" aria-controls="panel-mine" aria-selected="false">マイ楽譜</button>
+</nav>
+
+<section class="panel" id="panel-library" role="tabpanel" aria-labelledby="tab-library">
+  <div class="find"><input type="search" id="q" placeholder="曲名・作曲者でさがす" aria-label="曲名・作曲者でさがす" autocomplete="off" enterkeyhint="search"></div>
+  <div class="genres" id="genres" role="group" aria-label="ジャンル"></div>
+  <p class="count" id="lib-count" aria-live="polite"></p>
+  <ul class="songs" id="songs"></ul>
+  <p class="note">どれも著作権の切れた曲です。旋律とコードから、えらんだ難しさのピアノ譜を自動で組みます。ほかの曲は <a href="https://www.mutopiaproject.org/" target="_blank" rel="noopener">Mutopia Project</a> などで配られている MIDI を「ファイル」タブで開けます。</p>
+</section>
+
+<style>
+.pick{display:flex;flex-direction:column;align-items:flex-start;gap:6px;padding:16px;border:1.5px dashed var(--line);border-radius:10px;background:var(--panel)}
+.pick input[type=file]{max-width:100%;font-size:14px}
+.pick strong{font-family:var(--display);font-size:17px}
+.row{display:flex;gap:10px;flex-wrap:wrap;align-items:center}
+.field{display:flex;flex-direction:column;gap:3px;min-width:0}
+.field>span{font-size:12.5px;color:var(--muted);font-weight:500}
+.field input,.field select,textarea{min-height:40px;padding:6px 10px;border:1px solid var(--line);border-radius:8px;background:var(--raised);min-width:0;width:100%}
+.field input[type=number]{font-variant-numeric:tabular-nums}
+audio{width:100%;height:40px}
+.progress{display:flex;flex-direction:column;gap:6px;padding:12px 14px;border:1px solid var(--line);border-radius:10px;background:var(--raised)}
+.bar{height:8px;border-radius:99px;background:var(--line);overflow:hidden}
+.bar i{display:block;height:100%;width:0;background:var(--felt);transition:width .2s}
+.bar.busy i{width:35%;animation:slide 1.2s infinite ease-in-out}
+@keyframes slide{0%{margin-left:-35%}100%{margin-left:100%}}
+.msg{padding:10px 12px;border-radius:8px;border-left:4px solid var(--warn);background:var(--panel);font-size:14px}
+.msg.ok{border-left-color:var(--ok)}
+ul.tips{margin:0;padding-left:1.2em;color:var(--muted);font-size:13.5px}
+</style>
+<section class="panel" id="panel-make" role="tabpanel" aria-labelledby="tab-make" hidden>
+  <label class="pick" for="media-file">
+    <strong>ピアノ演奏の音声・動画ファイルを選ぶ</strong>
+    <span class="note">MP3・M4A・WAV・MP4・MOV など。ファイルはこの端末の中だけで処理し、どこにも送りません。</span>
+    <input type="file" id="media-file" accept="audio/*,video/*,.mp3,.m4a,.wav,.mp4,.mov,.webm,.ogg,.flac,.aac">
+  </label>
+  <div id="media-box" hidden>
+    <div class="panel" style="padding:0">
+      <audio id="media-preview" controls preload="metadata"></audio>
+      <div class="row">
+        <label class="field" style="flex:1 1 110px"><span>ここから（秒）</span><input type="number" id="range-start" min="0" step="1" value="0" inputmode="decimal"></label>
+        <label class="field" style="flex:1 1 110px"><span>ここまで（秒）</span><input type="number" id="range-end" min="1" step="1" inputmode="decimal"></label>
+        <button class="btn primary" id="run" style="flex:1 1 140px;align-self:flex-end">楽譜を作る</button>
+      </div>
+      <p class="note" id="media-hint"></p>
+    </div>
+  </div>
+  <div class="progress" id="progress" hidden>
+    <div class="row" style="justify-content:space-between"><b id="progress-label">準備しています</b><button class="btn small" id="cancel">中止</button></div>
+    <div class="bar busy" id="progress-bar"><i></i></div>
+    <p class="note" id="progress-sub"></p>
+  </div>
+  <div class="msg" id="make-msg" hidden></div>
+  <ul class="tips">
+    <li>ピアノだけの録音がいちばん正確です。歌やほかの楽器が入ると余計な音符が増えます。</li>
+    <li>できあがった楽譜は下書きです。テンポ・拍子・調・左右の手は、楽譜の上の「採譜の調整」で直せます。</li>
+    <li>スマートフォンでは1分の音に数十秒〜数分かかります。長い曲は範囲を区切るのがおすすめです。</li>
+  </ul>
+</section>
+
+<section class="panel" id="panel-open" role="tabpanel" aria-labelledby="tab-open" hidden>
+  <label class="pick" for="score-file">
+    <strong>楽譜ファイルを開く</strong>
+    <span class="note">MIDI（.mid）・MusicXML（.musicxml / .xml / .mxl）・ABC（.abc / .txt）</span>
+    <input type="file" id="score-file" accept=".mid,.midi,.musicxml,.xml,.mxl,.abc,.txt,audio/midi">
+  </label>
+  <div class="msg" id="open-msg" hidden></div>
+  <p class="note">MIDI は音符の並びから五線譜を組み立てます。MusicXML は元の楽譜のまま表示します。</p>
+</section>
+
+<style>
+.mine{display:flex;flex-direction:column;gap:8px;list-style:none;margin:0;padding:0}
+.mine li{display:flex;gap:10px;align-items:center;padding:10px 12px;border:1px solid var(--line);border-radius:10px;background:var(--raised)}
+.mine li div{flex:1;min-width:0}
+.mine b{display:block;font-family:var(--display);overflow-wrap:anywhere}
+.mine small{color:var(--muted);font-variant-numeric:tabular-nums}
+</style>
+<section class="panel" id="panel-mine" role="tabpanel" aria-labelledby="tab-mine" hidden>
+  <ul class="mine" id="mine-list"></ul>
+  <p class="note" id="mine-empty">まだ保存した楽譜はありません。楽譜の上の「保存」を押すと、ここに並びます。</p>
+  <p class="note">マイ楽譜はこのブラウザーの中に保存されます。機種変更や共有には、PDF か ABC テキストを書き出してください。</p>
+</section>
+
+<style>
+.desk{margin-top:6px;padding-top:12px;border-top:1px solid var(--line);display:flex;flex-direction:column;gap:10px}
+.tools{display:flex;gap:6px;flex-wrap:wrap;align-items:center}
+.tools .btn{padding:0 12px}
+.tools .zoom{display:inline-flex;margin-left:auto}
+.zl{align-self:center;font-size:12.5px;color:var(--muted);margin-right:8px}
+.btn[aria-pressed="true"]{border-color:var(--felt);color:var(--felt);box-shadow:inset 0 0 0 1px var(--felt)}
+.tools .zoom .btn{min-width:40px;padding:0}
+.tools .zoom .btn:first-of-type{border-radius:8px 0 0 8px}
+.tools .zoom .btn:last-child{border-radius:0 8px 8px 0;border-left:0}
+.levels{display:flex;flex-direction:column;gap:6px}
+.levels h3{font:700 12.5px/1.4 var(--body);color:var(--muted)}
+.lv-row{display:grid;grid-template-columns:repeat(5,1fr) 1.5fr;gap:0}
+.lv-row .btn{min-height:44px;padding:0;border-radius:0;border-left-width:0;font-weight:700;font-variant-numeric:tabular-nums}
+.lv-row .btn:first-child{border-left-width:1px;border-radius:8px 0 0 8px}
+.lv-row .btn:last-child{border-radius:0 8px 8px 0}
+.lv-row .btn[aria-pressed="true"]{background:var(--felt);border-color:var(--felt);color:var(--on-felt);box-shadow:none}
+.lv-note{margin:0;font-size:13.5px;line-height:1.55}
+.lv-note b{font-weight:700}
+.adjust{border:1px solid var(--line);border-radius:10px;background:var(--panel)}
+.adjust summary{padding:10px 14px;font-weight:700;cursor:pointer}
+.adjust .in{padding:2px 14px 14px;display:flex;flex-direction:column;gap:12px}
+.facts{display:flex;gap:6px;flex-wrap:wrap}
+.facts .chip{font-size:12.5px;color:var(--ink);background:var(--raised)}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(138px,1fr));gap:10px}
+.tempo{display:flex;gap:6px}
+.tempo input{flex:1 1 56px;padding:6px 8px}
+.tempo .btn{min-width:42px;padding:0 6px}
+#roll{display:block;width:100%;height:96px;border:1px solid var(--line);border-radius:8px;background:var(--raised)}
+#splitkeys{display:block;width:100%;height:54px;touch-action:manipulation;cursor:pointer}
+label.check{display:flex;gap:8px;align-items:center;min-height:40px;grid-column:1/-1}
+label.check input{width:18px;height:18px;accent-color:var(--felt);flex:none}
+input[type=range]{width:100%;accent-color:var(--felt);min-height:32px;padding:0;border:0;background:none}
+.legend{display:flex;gap:14px;font-size:12.5px;color:var(--muted)}
+.legend i{display:inline-block;width:10px;height:10px;border-radius:2px;margin-right:5px;vertical-align:-1px}
+.sheet{background:var(--paper);color:var(--paper-ink);border-radius:3px;box-shadow:0 1px 0 var(--line),0 10px 24px -14px rgba(0,0,0,.45);padding:14px 10px 22px;min-height:240px;overflow-x:auto}
+@media (max-width:560px){.sheet{margin:0 -16px;border-radius:0;box-shadow:none;padding:12px 5px 24px}}
+.sheet svg{display:block;max-width:none}
+.phead{text-align:center;padding:4px 10px 4px}
+.phead h2{font-size:19px;line-height:1.45;color:var(--paper-ink)}
+.phead p{margin:2px 0 0;text-align:right;font-size:12.5px;color:#4a4f58}
+.sheet .sys{position:relative;margin-top:2px}
+.sheet .barno{position:absolute;left:1px;top:1px;font-size:10.5px;line-height:1;color:#666;font-variant-numeric:tabular-nums}
+/* a touch heavier than print weight, so hairlines survive a phone screen */
+.sheet .abcjs-staff path,.sheet .abcjs-ledger{stroke:currentColor;stroke-width:.4px}
+.sheet .abcjs-stem,.sheet .abcjs-bar path{stroke:currentColor;stroke-width:.5px}
+.sheet .abcjs-annotation{font-family:var(--body);font-weight:700;fill:#A3202C;text-anchor:middle;transform:translateX(4px)}
+.sheet .now{color:#C81E2E}
+#paper.xml{min-width:0}
+/* full-screen reading: nothing but the paper and a small floating bar */
+.reading body{background:var(--paper)}
+.reading .mast,.reading .tabs,.reading .panel,.reading .out,.reading .editor,.reading footer,.reading .adjust,.reading .tools,.reading .levels,.reading #desk-msg{display:none!important}
+.reading main.wrap{max-width:none;padding:0}
+.reading .desk{margin:0;padding:0;border:0}
+.reading .sheet{margin:0;border-radius:0;box-shadow:none;min-height:100vh;padding:14px 6px 96px}
+.readbar{display:none}
+.reading .readbar{display:flex;gap:6px;position:fixed;left:50%;bottom:12px;transform:translateX(-50%);padding:6px;border:1px solid var(--line);border-radius:12px;background:var(--panel);box-shadow:0 8px 24px -8px rgba(0,0,0,.5);z-index:5;max-width:calc(100% - 16px)}
+.readbar .btn{min-width:44px;padding:0 12px}
+</style>
+<section class="desk" id="desk" aria-label="楽譜">
+  <div class="tools">
+    <button class="btn playbtn" id="play" aria-pressed="false">▶ 再生</button>
+    <button class="btn" id="save-mine">保存</button>
+    <button class="btn primary" id="make-pages">PDF・画像</button>
+  </div>
+  <div class="msg ok" id="desk-msg" hidden></div>
+
+  <details class="adjust" id="adjust" hidden>
+    <summary>採譜の調整</summary>
+    <div class="in">
+      <div class="facts" id="facts"></div>
+      <canvas id="roll" aria-label="聴き取った音の並び"></canvas>
+      <div class="legend"><span><i style="background:var(--felt)"></i>右手</span><span><i style="background:var(--brass)"></i>左手</span><span>縦線は小節</span></div>
+      <div class="grid">
+        <label class="field"><span>曲名</span><input type="text" id="t-title" maxlength="60" autocomplete="off"></label>
+        <label class="field"><span>作曲者</span><input type="text" id="t-composer" maxlength="60" autocomplete="off"></label>
+        <div class="field"><span id="bpm-label">テンポ（♩＝）</span><div class="tempo"><input type="number" id="t-bpm" min="30" max="300" step="1" inputmode="numeric" aria-label="テンポ" placeholder=""><button class="btn" id="t-half" title="音符を細かく">½</button><button class="btn" id="t-double" title="音符を大きく">×2</button></div></div>
+        <label class="field"><span>拍子</span><select id="t-meter"><option value="auto">自動</option><option>4/4</option><option>3/4</option><option>2/4</option><option>6/8</option></select></label>
+        <label class="field"><span>調号</span><select id="t-key"></select></label>
+        <label class="field"><span>いちばん細かい音符</span><select id="t-res"><option value="auto">自動</option><option value="1">16分音符</option><option value="2">8分音符</option><option value="4">4分音符</option></select></label>
+        <label class="field"><span>弱起（最初の小節の長さ）</span><select id="t-pickup"><option value="auto">自動</option><option value="0">なし</option><option value="2">8分音符1つ</option><option value="4">1拍</option><option value="6">1拍半</option><option value="8">2拍</option><option value="12">3拍</option></select></label>
+        <label class="field"><span>左右の手の分け方</span><select id="t-hands"><option value="auto">自動</option><option value="fixed">鍵盤で指定</option></select></label>
+        <label class="check"><input type="checkbox" id="t-simple"><span>すっきり表示（細かい音・厚い和音を省く）</span></label>
+      </div>
+      <div id="split-box" hidden>
+        <div class="field"><span id="split-label">ここから上を右手にする</span><canvas id="splitkeys" role="slider" tabindex="0" aria-label="右手と左手の境目" aria-valuemin="36" aria-valuemax="84" aria-valuenow="60"></canvas></div>
+      </div>
+      <div class="grid" id="audio-only">
+        <label class="field"><span id="sens-label">音の拾い方</span><input type="range" id="t-sens" min="0.3" max="0.8" step="0.05" value="0.5"></label>
+        <label class="field"><span id="minlen-label">短い音を除く</span><input type="range" id="t-minlen" min="3" max="20" step="1" value="8"></label>
+        <label class="check"><input type="checkbox" id="t-clean" checked><span>倍音と二度打ちを取り除く</span></label>
+      </div>
+      <div class="grid" id="midi-only" hidden>
+        <label class="check"><input type="checkbox" id="t-grid" checked><span>MIDI の拍の情報を使う</span></label>
+      </div>
+      <p class="note">音符が細かすぎるときは「×2」、粗すぎるときは「½」。値を変えるとすぐ楽譜に反映します。</p>
+    </div>
+  </details>
+
+  <div class="levels" id="levels" hidden>
+    <h3 id="lv-head">むずかしさ（1 がいちばんやさしい）</h3>
+    <div class="lv-row" role="group" aria-labelledby="lv-head">
+      <button class="btn" data-lv="1" aria-pressed="false">1</button><button class="btn" data-lv="2" aria-pressed="false">2</button><button class="btn" data-lv="3" aria-pressed="false">3</button><button class="btn" data-lv="4" aria-pressed="false">4</button><button class="btn" data-lv="5" aria-pressed="false">5</button><button class="btn" data-lv="o" aria-pressed="false">原曲</button>
+    </div>
+    <p class="lv-note" id="lv-note"></p>
+  </div>
+
+  <div class="tools view" role="group" aria-label="楽譜の見え方">
+    <button class="btn" id="names" aria-pressed="false">ドレミ</button>
+    <button class="btn" id="read">全画面</button>
+    <span class="zoom" role="group" aria-label="音符の大きさ"><span class="zl">大きさ</span><button class="btn" id="zoom-out" aria-label="小さく">－</button><button class="btn" id="zoom-in" aria-label="大きく">＋</button></span>
+  </div>
+  <div class="sheet" id="sheet">
+    <header class="phead" id="phead"><h2 id="score-title">楽譜</h2><p id="score-composer"></p></header>
+    <div id="paper"></div>
+  </div>
+</section>
+
+<style>
+.out{margin-top:22px;display:flex;flex-direction:column;gap:12px}
+.out h2{font-size:19px}
+.pages{display:flex;gap:12px;overflow-x:auto;scroll-snap-type:x mandatory;padding:4px 2px 12px}
+.pages figure{flex:0 0 min(62vw,260px);min-width:0;margin:0;scroll-snap-align:start;display:flex;flex-direction:column;gap:6px}
+.pages img{width:100%;aspect-ratio:210/297;background:#fff;border:1px solid var(--line);border-radius:2px}
+.pages figcaption{display:flex;justify-content:space-between;align-items:center;font-size:13px;color:var(--muted);font-variant-numeric:tabular-nums}
+.editor textarea{width:100%;min-height:220px;font:13px/1.5 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;white-space:pre;overflow:auto;resize:vertical}
+.editor summary{font-weight:700;cursor:pointer;padding:8px 0}
+footer{margin:28px 0 36px;padding-top:14px;border-top:1px solid var(--line);color:var(--muted);font-size:12.5px;display:flex;flex-direction:column;gap:6px}
+footer p{margin:0}
+</style>
+<section class="out" id="out" aria-label="書き出し">
+  <h2>書き出し</h2>
+  <div class="row">
+    <label class="field" style="flex:0 1 150px"><span>音符の大きさ</span><select id="print-size"><option value="small">小さめ（1枚に多く）</option><option value="normal" selected>標準</option><option value="large">大きめ</option></select></label>
+    <p class="note" style="flex:1 1 200px;align-self:flex-end" id="out-hint">上の「PDF・画像」を押すと、A4 縦の印刷用ページをここに並べます。</p>
+  </div>
+  <div class="pages" id="pages" hidden></div>
+  <div class="row" id="out-actions" hidden>
+    <button class="btn primary" id="save-pdf">PDF を保存</button>
+    <button class="btn" id="save-midi">MIDI</button>
+    <button class="btn" id="save-abc">ABC テキスト</button>
+  </div>
+  <div class="msg ok" id="out-msg" hidden></div>
+</section>
+
+<details class="editor" id="editor">
+  <summary>楽譜データ（ABC）を手で直す</summary>
+  <p class="note">音符は ABC 記法のテキストです。書き換えるとすぐ上の楽譜に反映します。「採譜の調整」を動かすと、ここでの修正は作り直されます。</p>
+  <textarea id="abc-text" spellcheck="false" autocapitalize="off" autocomplete="off" aria-label="ABC 記法の楽譜データ"></textarea>
+</details>
+
+<footer>
+  <p>音からの採譜は自動の下書きです。和音の多い曲やペダルを多く使う演奏では、音の抜けや余分な音が出ます。</p>
+  <p>市販曲など著作権のある曲から作った楽譜は、個人で楽しむ範囲で使ってください。</p>
+  <p>無料楽譜のレベル1〜5は、旋律とコードから自動で組んだ編曲です。旋律とコードの多くは OpenEWLD（MIT）の公開データをもとにしています。</p>
+  <p>採譜モデル Basic Pitch（Spotify, Apache-2.0）／ TensorFlow.js（Apache-2.0）／ 楽譜描画 abcjs（MIT）・OpenSheetMusicDisplay（BSD-3）／ PDF 生成 jsPDF（MIT）</p>
+</footer>
+
+</main>
+
+<div class="readbar" id="readbar" role="toolbar" aria-label="全画面表示の操作">
+  <button class="btn" id="rb-close">✕ 閉じる</button>
+  <button class="btn" id="rb-out" aria-label="小さく">－</button>
+  <button class="btn" id="rb-in" aria-label="大きく">＋</button>
+  <button class="btn" id="rb-names" aria-pressed="false">ドレミ</button>
+  <button class="btn playbtn" id="rb-play" aria-pressed="false">▶ 再生</button>
+</div>
+
+<script src="lib/abcjs-basic-min.js"></script>
+<script src="js/score.js"></script>
+<script src="js/library.js"></script>
+<script src="js/songs.js"></script>
+<script src="js/arrange.js"></script>
+<script src="js/audio.js"></script>
+<script src="js/app.js"></script>
+</body>
+</html>
