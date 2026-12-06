@@ -51,7 +51,7 @@
   }
 
   // ---------- tabs ----------
-  const TABS = ['library', 'make', 'open', 'mine'];
+  const TABS = ['library', 'make', 'photo', 'open', 'mine'];
   function showTab(name) {
     TABS.forEach(t => { $('#tab-' + t).setAttribute('aria-selected', String(t === name)); $('#tab-' + t).tabIndex = t === name ? 0 : -1; $('#panel-' + t).hidden = t !== name; });
     if (name === 'mine') renderMine();
@@ -105,6 +105,8 @@
       : (raw ? '「' + raw + '」 ' : '') + n + '曲' + (lib.genre !== 'all' ? '（' + GNAME[lib.genre] + '）' : '');
   }
   $('#q').addEventListener('input', debounce(filterShelf, 120));
+  if (ls.get('mode', 'thorough') === 'quick') $('#mode-quick').checked = true;
+  document.querySelectorAll('input[name="listen-mode"]').forEach(r => r.addEventListener('change', () => ls.set('mode', $('#mode-quick').checked ? 'quick' : 'thorough')));
 
   // ---------- difficulty: levels 1-5 are arranged from the melody and chords, 「原曲」 is the original score ----------
   state.level = Math.max(1, Math.min(5, +ls.get('level', 2) || 2));
@@ -372,6 +374,57 @@
       }
     } catch (e) { say('#open-msg', '開けませんでした：' + (e && e.message || e)); }
   }
+  // ---------- photos of printed music ----------
+  async function photoPixels(file) {
+    let src;
+    try { src = await createImageBitmap(file, { imageOrientation: 'from-image' }); }
+    catch (e) { src = await new Promise((res, rej) => { const im = new Image(); im.onload = () => res(im); im.onerror = () => rej(new Error('画像を開けません')); im.src = URL.createObjectURL(file); }); }
+    const w0 = src.width || src.naturalWidth, h0 = src.height || src.naturalHeight, k = Math.min(1, 4200 / Math.max(w0, h0));
+    const c = el('canvas', { width: Math.round(w0 * k), height: Math.round(h0 * k) }), g = c.getContext('2d', { willReadFrequently: true });
+    g.fillStyle = '#fff'; g.fillRect(0, 0, c.width, c.height); g.drawImage(src, 0, 0, c.width, c.height);
+    const d = g.getImageData(0, 0, c.width, c.height);
+    if (src.close) src.close(); c.width = c.height = 1;
+    return { data: d.data, width: d.width, height: d.height };
+  }
+  function readPhotos(images, title, onProgress) {
+    return new Promise(async (resolve, reject) => {
+      let worker = null;
+      try { worker = new Worker('js/omr-worker.js'); } catch (e) { worker = null; }
+      const here = async () => { await loadScript('js/omr.js'); await sleep(30); const r = window.OMR.read(images, { title }); resolve(r ? { abc: r.abc, info: r.info } : null); };
+      if (!worker) { try { await here(); } catch (e) { reject(e); } return; }
+      let started = false;
+      worker.onmessage = ev => { started = true; const m = ev.data; if (m.progress != null) onProgress(m.progress); else { worker.terminate(); if (m.error) reject(new Error(m.error)); else resolve(m.result); } };
+      worker.onerror = async () => { worker.terminate(); if (started) { reject(new Error('読み取りの途中で止まりました')); return; } try { await here(); } catch (e) { reject(e); } };
+      worker.postMessage({ images, title });
+    });
+  }
+  async function openPhotos(files) {
+    files = [...files].filter(f => /^image\//.test(f.type) || /\.(jpe?g|png|webp|gif|bmp|heic)$/i.test(f.name));
+    if (!files.length || state.busy) return;
+    state.busy = true; say('#photo-msg', '');
+    const bar = $('#photo-bar'), prog = (label, f) => { $('#photo-progress').hidden = false; $('#photo-label').textContent = label; bar.classList.toggle('busy', f == null); bar.firstElementChild.style.width = f == null ? '' : (f * 100).toFixed(0) + '%'; };
+    const thumbs = $('#photo-thumbs'); thumbs.textContent = ''; thumbs.hidden = true;
+    try {
+      const images = [];
+      for (let i = 0; i < files.length; i++) {
+        prog('写真を開いています（' + (i + 1) + ' / ' + files.length + '）', null); await sleep(30);
+        try { images.push(await photoPixels(files[i])); } catch (e) { throw userErr('「' + files[i].name + '」を画像として開けませんでした。JPEG か PNG で試してください。'); }
+        const im = el('img', { alt: (i + 1) + ' ページ目の写真' }); im.src = URL.createObjectURL(files[i]); thumbs.append(im);
+      }
+      prog('楽譜を読み取っています', files.length > 1 ? 0 : null);
+      const title = baseName(files[0].name);
+      const res = await readPhotos(images, title, f => prog('楽譜を読み取っています', files.length > 1 ? f : null));
+      if (!res || !res.info.notes) throw userErr('五線や音符を見つけられませんでした。紙を平らにして、真上から明るい場所で撮った写真で試してください。楽譜が小さく写っているときは、近づいて1ページを分けて撮ると読み取りやすくなります。');
+      const I = res.info;
+      thumbs.hidden = false;
+      state.take = null;
+      showScore({ id: 'photo', kind: 'abc', abc: res.abc, title, origin: 'photo', label: '写真から' }, true);
+      say('#photo-msg', I.systems + ' 段・' + I.bars + ' 小節・' + I.notes + ' 個の音符を読み取りました。' + (I.oddBars ? '拍の数が合わない小節が ' + I.oddBars + ' つあります（読み違いのある所です）。' : '') + '元の写真と見くらべて、ちがう所は「楽譜データ（ABC）を手で直す」で直してください。' + (I.skipped ? '（段の組み方がほかとちがう ' + I.skipped + ' 段は飛ばしました。）' : ''), true);
+    } catch (e) {
+      say('#photo-msg', e && e.user ? e.message : '読み取りの途中で止まりました（' + (e && e.message || e) + '）。');
+    } finally { $('#photo-progress').hidden = true; state.busy = false; }
+  }
+  $('#photo-file').addEventListener('change', e => { const fs = e.target.files; if (fs && fs.length) openPhotos(fs); e.target.value = ''; });
   $('#score-file').addEventListener('change', e => { const f = e.target.files[0]; if (f) openScoreFile(f); e.target.value = ''; });
 
   // ---------- from sound to score ----------
@@ -415,35 +468,65 @@
       const s0 = Math.max(0, parseFloat($('#range-start').value) || 0);
       const s1 = Math.min(buf.duration, parseFloat($('#range-end').value) || buf.duration);
       if (s1 - s0 < 1) throw userErr('聴き取る範囲が短すぎます。「ここから」「ここまで」を確かめてください。');
-      const mono = await AudioKit.toMono(buf, s0, s1); buf = null;
+      const mono = await AudioKit.toMono(buf, s0, s1);
       let peak = 0; for (let i = 0; i < mono.length; i++) { const a = Math.abs(mono[i]); if (a > peak) peak = a; }
       if (peak < 0.003) throw userErr('この範囲には音が入っていないようです。');
       if (peak < 0.5) { const g = 0.9 / peak; for (let i = 0; i < mono.length; i++) mono[i] *= g; }
       if (state.cancel) throw Object.assign(new Error('cancelled'), { cancelled: true });
-      progress('聴き取りの準備をしています', null, '初回は聴き取りモデル（約 2 MB）を読み込みます。');
+      progress('聴き取りの準備をしています', null, '');
       await loadScript('lib/transcriber.js');
       let backend = await window.Transcriber.load();
-      const listen = () => {
-        const t0 = performance.now();
-        return window.Transcriber.infer(mono, p => {
-          const sec = (performance.now() - t0) / 1000;
-          progress('音を聴き取っています', p, p > 0.04 && p < 1 ? 'あと約 ' + fmtSec(sec / p * (1 - p)) : '');
-        }, () => state.cancel);
-      };
-      let raw;
-      try { raw = await listen(); }
-      catch (e) {
-        if (e && e.cancelled || backend !== 'webgl') throw e;
-        progress('別の方式でやり直しています', null, 'この端末の GPU では処理できなかったため、CPU で聴き取ります。');
-        backend = await window.Transcriber.useCpu();
-        raw = await listen();
+      const T = window.Transcriber, thorough = $('#mode-thorough').checked;
+      let raw = null, engine = 'basic';
+      // the piano model is too heavy without the graphics chip: such devices keep the lighter method
+      if (backend === 'webgl' && T.transcribe) {
+        try {
+          if (!T.pianoReady()) {
+            // the weights come as scripts holding base64 text, a few megabytes each
+            await loadScript('lib/oaf/weights.js');
+            const man = window.OAF_MANIFEST, total = man.reduce((n, g) => n + g.paths.length, 0); let done = 0;
+            await T.loadPiano(man, async name => {
+              progress('ピアノ用の聴き取りモデルを読み込んでいます', done / total, '初回だけ約 40 MB を読み込みます。');
+              await loadScript('lib/oaf/' + name + '.js');
+              const b64 = window.OAF_SHARDS[name]; delete window.OAF_SHARDS[name];
+              const bin = atob(b64), out = new Uint8Array(bin.length); for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
+              done++; await sleep(0);
+              return out.buffer;
+            });
+          }
+          const gain = peak < 0.5 ? 0.9 / peak : 1;
+          const getAudio = async (sr, speed) => { if (sr === AudioKit.TARGET && speed === 1) return mono; const a = await AudioKit.render(buf, s0, s1, sr, speed); if (gain !== 1) for (let i = 0; i < a.length; i++) a[i] *= gain; return a; };
+          const t0 = performance.now(), names = thorough ? ['聴き取り 1 回目', '聴き取り 2 回目（半音上げて）', '聴き取り 3 回目（半音下げて）', '音の出だしを細かく合わせています'] : ['聴き取っています', '音の出だしを細かく合わせています'];
+          raw = await T.transcribe(getAudio, { thorough, shouldCancel: () => state.cancel, onProgress: (stage, p) => { const sec = (performance.now() - t0) / 1000; progress(names[Math.min(stage, names.length - 1)], p, p > 0.03 && p < 1 ? 'あと約 ' + fmtSec(sec / p * (1 - p)) : ''); } });
+          engine = 'piano';
+        } catch (e) {
+          if (e && e.cancelled) throw e;
+          raw = null;                                    // model files missing, or the graphics chip gave up: use the lighter method below
+        }
+      }
+      buf = null;
+      if (!raw) {
+        const listen = () => {
+          const t0 = performance.now();
+          return T.infer(mono, p => {
+            const sec = (performance.now() - t0) / 1000;
+            progress('音を聴き取っています', p, p > 0.04 && p < 1 ? 'あと約 ' + fmtSec(sec / p * (1 - p)) : '');
+          }, () => state.cancel);
+        };
+        try { raw = await listen(); }
+        catch (e) {
+          if (e && e.cancelled || backend !== 'webgl') throw e;
+          progress('別の方式でやり直しています', null, 'この端末の GPU では処理できなかったため、CPU で聴き取ります。');
+          backend = await T.useCpu();
+          raw = await listen();
+        }
       }
       progress('楽譜に起こしています', null, '');
       await sleep(30);
-      state.take = { kind: 'audio', raw, backend, fileName: f.name, dirty: true, opts: defaultOpts(baseName(f.name)) };
+      state.take = { kind: 'audio', raw, backend, engine, thorough: engine === 'piano' && thorough, fileName: f.name, dirty: true, opts: defaultOpts(baseName(f.name)) };
       if (!rebuildTake(true)) { state.take = null; throw userErr('音符を見つけられませんでした。ピアノの音がはっきり入っている範囲で試してください。'); }
       const I = state.take.result.info;
-      say('#make-msg', I.count + ' 個の音を聴き取り、' + I.bars + ' 小節の楽譜にしました。合わないところは「採譜の調整」で直せます。', true);
+      say('#make-msg', I.count + ' 個の音を聴き取り、' + I.bars + ' 小節の楽譜にしました。合わないところは「採譜の調整」で直せます。' + (engine === 'piano' ? '' : '（この端末ではピアノ用の高精度な方式が使えなかったため、軽い方式で聴き取りました。）'), true);
     } catch (e) {
       if (e && e.cancelled) say('#make-msg', '中止しました。');
       else say('#make-msg', e && e.user ? e.message : '処理の途中で止まりました（' + (e && e.message || e) + '）。範囲を短くして試してください。');
@@ -466,7 +549,12 @@
     if (tk.noteKey !== key) { tk.noteKey = key; tk.dirty = true; }
     let res;
     if (tk.kind === 'audio') {
-      if (tk.dirty || !tk.notes) { tk.notes = window.Transcriber.extractNotes(tk.raw, { onsetThresh: o.simple ? Math.min(0.8, o.sens + 0.1) : o.sens, frameThresh: 0.3, minNoteLen: o.simple ? Math.max(11, o.minLen) : o.minLen, clean: o.clean }); tk.dirty = false; }
+      if (tk.dirty || !tk.notes) {
+        // the piano model accepts a note at 0.3 by default; the sensitivity slider (0.5 in the middle) moves that line
+        if (tk.engine === 'piano') tk.notes = window.Transcriber.notes(tk.raw, { threshold: Math.max(0.12, Math.min(0.7, 0.3 + (o.sens - 0.5) * 0.6 + (o.simple ? 0.08 : 0))), minLen: Math.max(0, ((o.simple ? Math.max(11, o.minLen) : o.minLen) - 6) * 0.0116) });
+        else tk.notes = window.Transcriber.extractNotes(tk.raw, { onsetThresh: o.simple ? Math.min(0.8, o.sens + 0.1) : o.sens, frameThresh: 0.3, minNoteLen: o.simple ? Math.max(11, o.minLen) : o.minLen, clean: o.clean });
+        tk.dirty = false;
+      }
       res = SK.buildScore(tk.notes, Object.assign(common, { tail: 0.06 }));
     } else if (o.grid) {
       const m = tk.midi;
@@ -494,7 +582,7 @@
     const facts = $('#facts'); facts.textContent = '';
     const midiGrid = tk.kind === 'midi' && o.grid;
     [(I.meter.endsWith('/8') ? '♩.＝' + Math.round(I.bpm * 2 / 3) : '♩＝' + I.bpm), I.meter + ' 拍子', SK.keyNameJa(I.key.fifths, I.key.minor), I.count + ' 音', I.bars + ' 小節']
-      .concat(tk.kind === 'audio' ? [tk.backend === 'webgl' ? 'GPU で聴き取り' : 'CPU で聴き取り'] : [])
+      .concat(tk.kind === 'audio' ? [tk.engine === 'piano' ? (tk.thorough ? 'じっくり（3回）' : 'はやい（1回）') : '軽い方式'] : [])
       .forEach(t => facts.append(el('span', { className: 'chip', textContent: t })));
     const setAuto = (sel, text) => { const op = $(sel).options[0]; op.textContent = '自動（' + text + '）'; };
     setAuto('#t-meter', I.meter); setAuto('#t-key', SK.keyNameJa(I.key.fifths, I.key.minor));

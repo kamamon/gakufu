@@ -1,4 +1,4 @@
-/* AudioKit: read the sound track of an audio or video file and hand it over as mono 22.05 kHz samples. */
+/* AudioKit: read the sound track of an audio or video file and hand it over as mono samples. */
 (function (root) {
   'use strict';
   const AK = {};
@@ -17,28 +17,33 @@
     } finally { try { ctx.close(); } catch (e) { /* already closed */ } }
   };
 
-  AK.toMono = async function (buf, startSec, endSec) {
+  // mono samples of a stretch of the recording at any sample rate; speed > 1 plays it faster (and higher)
+  AK.render = async function (buf, startSec, endSec, rate, speed) {
+    rate = rate || TARGET; speed = speed || 1;
     const s0 = Math.max(0, startSec || 0), s1 = Math.min(buf.duration, endSec || buf.duration);
-    const len = Math.max(1, Math.floor((s1 - s0) * TARGET));
+    const len = Math.max(1, Math.floor((s1 - s0) * rate / speed));
     const OAC = root.OfflineAudioContext || root.webkitOfflineAudioContext;
     try {
-      const off = new OAC(1, len, TARGET);
+      const off = new OAC(1, len, rate);
       const src = off.createBufferSource();
-      src.buffer = buf; src.connect(off.destination); src.start(0, s0, s1 - s0);
+      src.buffer = buf; src.playbackRate.value = speed; src.connect(off.destination); src.start(0, s0, s1 - s0);
       const out = await off.startRendering();
       return out.getChannelData(0);
     } catch (e) {
-      return manual(buf, s0, s1);
+      return manual(buf, s0, s1, rate, speed);
     }
   };
+  AK.toMono = (buf, startSec, endSec) => AK.render(buf, startSec, endSec, TARGET, 1);
 
-  // fallback for browsers that refuse a 22.05 kHz offline context: windowed-sinc resampling
-  function manual(buf, s0, s1) {
+  // fallback for browsers that refuse the offline context: windowed-sinc resampling
+  function manual(buf, s0, s1, rate, speed) {
+    rate = rate || TARGET; speed = speed || 1;
     const sr = buf.sampleRate, n0 = Math.floor(s0 * sr), n1 = Math.min(buf.length, Math.ceil(s1 * sr));
     const mono = new Float32Array(n1 - n0), nch = buf.numberOfChannels;
     for (let c = 0; c < nch; c++) { const d = buf.getChannelData(c); for (let i = n0; i < n1; i++) mono[i - n0] += d[i] / nch; }
-    if (sr === TARGET) return mono;
-    const ratio = sr / TARGET, cutoff = Math.min(1, TARGET / sr) * 0.92, span = Math.ceil(8 / cutoff);
+    const ratio = sr * speed / rate;
+    if (Math.abs(ratio - 1) < 1e-9) return mono;
+    const cutoff = Math.min(1, 1 / ratio) * 0.92, span = Math.ceil(8 / cutoff);
     const out = new Float32Array(Math.floor(mono.length / ratio));
     for (let i = 0; i < out.length; i++) {
       const x = i * ratio, c = Math.floor(x); let acc = 0, ws = 0;

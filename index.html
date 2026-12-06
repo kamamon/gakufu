@@ -51,8 +51,9 @@ background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/sv
 <main class="wrap">
 
 <style>
-.tabs{display:grid;grid-template-columns:repeat(4,1fr);gap:0;margin:8px 0 0;border-bottom:1px solid var(--line)}
-.tabs button{min-height:44px;padding:6px 2px;border:0;border-bottom:3px solid transparent;background:none;color:var(--muted);font-weight:700;font-size:14px;cursor:pointer}
+.tabs{display:grid;grid-template-columns:repeat(5,1fr);gap:0;margin:8px 0 0;border-bottom:1px solid var(--line)}
+.tabs button{min-height:44px;padding:6px 2px;border:0;border-bottom:3px solid transparent;background:none;color:var(--muted);font-weight:700;font-size:14px;cursor:pointer;white-space:nowrap}
+@media (max-width:350px){.tabs button{font-size:13px;padding:6px 0;letter-spacing:-.03em}}
 .tabs button[aria-selected="true"]{color:var(--ink);border-bottom-color:var(--felt)}
 .panel{padding:12px 0 4px;display:flex;flex-direction:column;gap:10px}
 .find input{width:100%;min-height:44px;padding:6px 12px;border:1px solid var(--line);border-radius:8px;background:var(--raised)}
@@ -77,7 +78,8 @@ background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/sv
 </style>
 <nav class="tabs" role="tablist" aria-label="楽譜の入手方法">
   <button role="tab" id="tab-library" aria-controls="panel-library" aria-selected="true">無料楽譜</button>
-  <button role="tab" id="tab-make" aria-controls="panel-make" aria-selected="false">音・動画から</button>
+  <button role="tab" id="tab-make" aria-controls="panel-make" aria-selected="false">音・動画</button>
+  <button role="tab" id="tab-photo" aria-controls="panel-photo" aria-selected="false">写真</button>
   <button role="tab" id="tab-open" aria-controls="panel-open" aria-selected="false">ファイル</button>
   <button role="tab" id="tab-mine" aria-controls="panel-mine" aria-selected="false">マイ楽譜</button>
 </nav>
@@ -123,6 +125,10 @@ ul.tips{margin:0;padding-left:1.2em;color:var(--muted);font-size:13.5px}
         <label class="field" style="flex:1 1 110px"><span>ここまで（秒）</span><input type="number" id="range-end" min="1" step="1" inputmode="decimal"></label>
         <button class="btn primary" id="run" style="flex:1 1 140px;align-self:flex-end">楽譜を作る</button>
       </div>
+      <div class="row modes" role="radiogroup" aria-label="聴き取り方">
+        <label class="check"><input type="radio" name="listen-mode" id="mode-thorough" value="thorough" checked> じっくり（3回聴いて確かめる）</label>
+        <label class="check"><input type="radio" name="listen-mode" id="mode-quick" value="quick"> はやい（1回だけ）</label>
+      </div>
       <p class="note" id="media-hint"></p>
     </div>
   </div>
@@ -135,10 +141,28 @@ ul.tips{margin:0;padding-left:1.2em;color:var(--muted);font-size:13.5px}
   <ul class="tips">
     <li>ピアノだけの録音がいちばん正確です。歌やほかの楽器が入ると余計な音符が増えます。</li>
     <li>できあがった楽譜は下書きです。テンポ・拍子・調・左右の手は、楽譜の上の「採譜の調整」で直せます。</li>
-    <li>スマートフォンでは1分の音に数十秒〜数分かかります。長い曲は範囲を区切るのがおすすめです。</li>
+    <li>「じっくり」はピアノ専用のモデルで3回聴いて結果を重ねます。初回はモデル（約 40 MB）を読み込み、スマートフォンでは1分の音に数分かかることがあります。急ぐときは「はやい」をえらぶか、範囲を区切ってください。</li>
   </ul>
 </section>
 
+<section class="panel" id="panel-photo" role="tabpanel" aria-labelledby="tab-photo" hidden>
+  <label class="pick" for="photo-file">
+    <strong>楽譜の写真を読み取る</strong>
+    <span class="note">印刷された楽譜の写真・スキャン画像（JPEG・PNG）。数ページあるときは、順番にまとめて選べます。この端末の中だけで読み取ります。</span>
+    <input type="file" id="photo-file" accept="image/*" multiple>
+  </label>
+  <div class="progress" id="photo-progress" hidden>
+    <b id="photo-label">写真を読み取っています</b>
+    <div class="bar busy" id="photo-bar"><i></i></div>
+  </div>
+  <div class="msg" id="photo-msg" hidden></div>
+  <div class="thumbs" id="photo-thumbs" hidden></div>
+  <ul class="tips">
+    <li>紙を平らに置き、真上から、明るい場所で撮ると読み取りやすくなります。五線の間が細かすぎる写真は、1ページをいくつかに分けて撮ってください。</li>
+    <li>読み取った楽譜は下書きです。音の高さ・長さの読み違いは、下の「楽譜データ（ABC）を手で直す」で直せます。</li>
+    <li>手書きの楽譜、1段に2つの声部がある楽譜、連符・装飾音・タイには対応していません。</li>
+  </ul>
+</section>
 <section class="panel" id="panel-open" role="tabpanel" aria-labelledby="tab-open" hidden>
   <label class="pick" for="score-file">
     <strong>楽譜ファイルを開く</strong>
@@ -181,6 +205,9 @@ ul.tips{margin:0;padding-left:1.2em;color:var(--muted);font-size:13.5px}
 .lv-row .btn[aria-pressed="true"]{background:var(--felt);border-color:var(--felt);color:var(--on-felt);box-shadow:none}
 .lv-note{margin:0;font-size:13.5px;line-height:1.55}
 .lv-note b{font-weight:700}
+.modes{gap:6px 18px;padding:0 2px}
+.thumbs{display:flex;gap:8px;overflow-x:auto;padding:2px}
+.thumbs img{height:120px;width:auto;border:1px solid var(--line);border-radius:6px;background:#fff;flex:none}
 .adjust{border:1px solid var(--line);border-radius:10px;background:var(--panel)}
 .adjust summary{padding:10px 14px;font-weight:700;cursor:pointer}
 .adjust .in{padding:2px 14px 14px;display:flex;flex-direction:column;gap:12px}
@@ -317,7 +344,8 @@ footer p{margin:0}
   <p>音からの採譜は自動の下書きです。和音の多い曲やペダルを多く使う演奏では、音の抜けや余分な音が出ます。</p>
   <p>市販曲など著作権のある曲から作った楽譜は、個人で楽しむ範囲で使ってください。</p>
   <p>無料楽譜のレベル1〜5は、旋律とコードから自動で組んだ編曲です。旋律とコードの多くは OpenEWLD（MIT）の公開データをもとにしています。</p>
-  <p>採譜モデル Basic Pitch（Spotify, Apache-2.0）／ TensorFlow.js（Apache-2.0）／ 楽譜描画 abcjs（MIT）・OpenSheetMusicDisplay（BSD-3）／ PDF 生成 jsPDF（MIT）</p>
+  <p>写真の読み取りはこのツール独自のしくみで、端末の中だけで動きます。</p>
+  <p>採譜モデル Onsets and Frames（Google Magenta, Apache-2.0）・Basic Pitch（Spotify, Apache-2.0）／ TensorFlow.js（Apache-2.0）／ 楽譜描画 abcjs（MIT）・OpenSheetMusicDisplay（BSD-3）／ PDF 生成 jsPDF（MIT）</p>
 </footer>
 
 </main>
