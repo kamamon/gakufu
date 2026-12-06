@@ -14,6 +14,7 @@
 
   // ---------------------------------------------------------------- image preparation
   function toGray(img) {
+    if (img.gray) return img.gray;                                 // the page came in as grey levels already
     const n = img.width * img.height, d = img.data, g = new Uint8Array(n);
     for (let i = 0, j = 0; i < n; i++, j += 4) { const a = d[j + 3] / 255; g[i] = (0.299 * d[j] + 0.587 * d[j + 1] + 0.114 * d[j + 2]) * a + 255 * (1 - a); }
     return g;
@@ -57,21 +58,30 @@
     return out;
   }
   // ink = clearly dark, or noticeably darker than its surroundings (keeps thin grey staff lines of a soft photo)
-  function binarize(g, w, h, win) {
-    const W1 = w + 1, integ = new Int32Array(W1 * (h + 1));
-    for (let y = 0; y < h; y++) { let row = 0; for (let x = 0; x < w; x++) { row += g[y * w + x]; integ[(y + 1) * W1 + x + 1] = integ[y * W1 + x + 1] + row; } }
-    const out = new Uint8Array(w * h), r = Math.max(4, win >> 1);
+  // Sums over the (2r+1)-square around every pixel, clipped at the page edges, handed out a row at a time:
+  // pre[x1] - pre[x0] is the sum over columns x0..x1-1 of the rows in the window. No page-sized table is needed.
+  function boxRows(g, w, h, r, each) {
+    const col = new Int32Array(w), pre = new Int32Array(w + 1);
+    let top = 0, bot = 0;
     for (let y = 0; y < h; y++) {
       const y0 = Math.max(0, y - r), y1 = Math.min(h, y + r + 1);
+      while (bot < y1) { const o = bot * w; for (let x = 0; x < w; x++) col[x] += g[o + x]; bot++; }
+      while (top < y0) { const o = top * w; for (let x = 0; x < w; x++) col[x] -= g[o + x]; top++; }
+      for (let x = 0; x < w; x++) pre[x + 1] = pre[x] + col[x];
+      each(y, y1 - y0, pre);
+    }
+  }
+  function binarize(g, w, h, win) {
+    const out = new Uint8Array(w * h), r = Math.max(4, win >> 1);
+    boxRows(g, w, h, r, (y, rows, pre) => {
       for (let x = 0; x < w; x++) {
         const v = g[y * w + x];
         if (v < 105) { out[y * w + x] = 1; continue; }
         if (v > 235) continue;
         const x0 = Math.max(0, x - r), x1 = Math.min(w, x + r + 1);
-        const mean = (integ[y1 * W1 + x1] - integ[y0 * W1 + x1] - integ[y1 * W1 + x0] + integ[y0 * W1 + x0]) / ((y1 - y0) * (x1 - x0));
-        if (v < mean * BIN_K) out[y * w + x] = 1;
+        if (v < (pre[x1] - pre[x0]) / (rows * (x1 - x0)) * BIN_K) out[y * w + x] = 1;
       }
-    }
+    });
     return out;
   }
   // most common thickness of horizontal lines and the distance between them, from vertical runs
@@ -297,9 +307,13 @@
   }
   // a soft photo: put back some of the contrast of thin lines (unsharp mask with a box blur)
   function sharpen(g, w, h, r, amount) {
-    const W1 = w + 1, integ = new Int32Array(W1 * (h + 1)), out = new Uint8Array(w * h);
-    for (let y = 0; y < h; y++) { let row = 0; for (let x = 0; x < w; x++) { row += g[y * w + x]; integ[(y + 1) * W1 + x + 1] = integ[y * W1 + x + 1] + row; } }
-    for (let y = 0; y < h; y++) { const y0 = Math.max(0, y - r), y1 = Math.min(h, y + r + 1); for (let x = 0; x < w; x++) { const x0 = Math.max(0, x - r), x1 = Math.min(w, x + r + 1); const m = (integ[y1 * W1 + x1] - integ[y0 * W1 + x1] - integ[y1 * W1 + x0] + integ[y0 * W1 + x0]) / ((y1 - y0) * (x1 - x0)); const v = g[y * w + x] + amount * (g[y * w + x] - m); out[y * w + x] = v < 0 ? 0 : v > 255 ? 255 : v; } }
+    const out = new Uint8Array(w * h);
+    boxRows(g, w, h, r, (y, rows, pre) => {
+      for (let x = 0; x < w; x++) {
+        const x0 = Math.max(0, x - r), x1 = Math.min(w, x + r + 1), m = (pre[x1] - pre[x0]) / (rows * (x1 - x0));
+        const v = g[y * w + x] + amount * (g[y * w + x] - m); out[y * w + x] = v < 0 ? 0 : v > 255 ? 255 : v;
+      }
+    });
     return out;
   }
   const WORK = 20;                                    // staff-space, in pixels, that the page is brought to before reading
@@ -338,6 +352,7 @@
     }
     if (!best) return null;
     for (const s of best.staves) s.strip = straighten(s, best.bin, best.w, best.h, best.flat);
+    best.bin = best.flat = best.thin = null;                       // the strips carry everything from here on
     return best;
   }
   OMR.locate = locate; OMR._sharpen = sharpen;

@@ -128,6 +128,7 @@ ul.tips{margin:0;padding-left:1.2em;color:var(--muted);font-size:13.5px}
       <div class="row modes" role="radiogroup" aria-label="聴き取り方">
         <label class="check"><input type="radio" name="listen-mode" id="mode-thorough" value="thorough" checked> じっくり（3回聴いて確かめる）</label>
         <label class="check"><input type="radio" name="listen-mode" id="mode-quick" value="quick"> はやい（1回だけ）</label>
+        <label class="check"><input type="radio" name="listen-mode" id="mode-light" value="light"> 軽い（メモリが少ない端末向け）</label>
       </div>
       <p class="note" id="media-hint"></p>
     </div>
@@ -142,6 +143,7 @@ ul.tips{margin:0;padding-left:1.2em;color:var(--muted);font-size:13.5px}
     <li>ピアノだけの録音がいちばん正確です。歌やほかの楽器が入ると余計な音符が増えます。</li>
     <li>できあがった楽譜は下書きです。テンポ・拍子・調・左右の手は、楽譜の上の「採譜の調整」で直せます。</li>
     <li>「じっくり」はピアノ専用のモデルで3回聴いて結果を重ねます。初回はモデル（約 40 MB）を読み込み、スマートフォンでは1分の音に数分かかることがあります。急ぐときは「はやい」をえらぶか、範囲を区切ってください。</li>
+    <li>途中で画面が最初にもどってしまうときは、端末のメモリが足りていません。「軽い」をえらぶ（モデルを読み込まない方式で、精度は下がります）か、ほかのアプリを閉じてから試してください。動画は音だけを取り出して読むので、大きなファイルでもそのまま選べます。</li>
   </ul>
 </section>
 
@@ -207,7 +209,7 @@ ul.tips{margin:0;padding-left:1.2em;color:var(--muted);font-size:13.5px}
 .lv-note b{font-weight:700}
 .modes{gap:6px 18px;padding:0 2px}
 .thumbs{display:flex;gap:8px;overflow-x:auto;padding:2px}
-.thumbs img{height:120px;width:auto;border:1px solid var(--line);border-radius:6px;background:#fff;flex:none}
+.thumbs img,.thumbs canvas{height:120px;width:auto;border:1px solid var(--line);border-radius:6px;background:#fff;flex:none}
 .adjust{border:1px solid var(--line);border-radius:10px;background:var(--panel)}
 .adjust summary{padding:10px 14px;font-weight:700;cursor:pointer}
 .adjust .in{padding:2px 14px 14px;display:flex;flex-direction:column;gap:12px}

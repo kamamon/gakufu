@@ -14,6 +14,9 @@
     set(k, v) { try { localStorage.setItem(KEY + k, JSON.stringify(v)); return true; } catch (e) { return false; } },
   };
   const sleep = ms => new Promise(r => setTimeout(r, ms));
+  // What the page is busy with is noted down while it works. A phone reloads a page when memory runs short (often
+  // while the camera or the file picker is open); with the note, the page can then say what happened and go lighter.
+  const work = { set(o) { ls.set('work', Object.assign({ t: Date.now() }, o)); }, clear() { ls.set('work', null); }, get() { return ls.get('work', null); } };
   const debounce = (fn, ms) => { let t; return (...a) => { clearTimeout(t); t = setTimeout(() => fn(...a), ms); }; };
   const baseName = n => String(n || '').replace(/\.[^.]+$/, '');
   const lvTag = sc => sc && sc.origin === 'library' && sc.lv !== 'o' ? ' レベル' + sc.lv : '';
@@ -105,8 +108,10 @@
       : (raw ? '「' + raw + '」 ' : '') + n + '曲' + (lib.genre !== 'all' ? '（' + GNAME[lib.genre] + '）' : '');
   }
   $('#q').addEventListener('input', debounce(filterShelf, 120));
-  if (ls.get('mode', 'thorough') === 'quick') $('#mode-quick').checked = true;
-  document.querySelectorAll('input[name="listen-mode"]').forEach(r => r.addEventListener('change', () => ls.set('mode', $('#mode-quick').checked ? 'quick' : 'thorough')));
+  const listenMode = () => $('#mode-light').checked ? 'light' : $('#mode-quick').checked ? 'quick' : 'thorough';
+  const setListenMode = m => { const r = $('#mode-' + m); if (r) { r.checked = true; ls.set('mode', m); } };
+  { const m = ls.get('mode', 'thorough'); if (m === 'quick' || m === 'light') $('#mode-' + m).checked = true; }
+  document.querySelectorAll('input[name="listen-mode"]').forEach(r => r.addEventListener('change', () => ls.set('mode', listenMode())));
 
   // ---------- difficulty: levels 1-5 are arranged from the melody and chords, 「原曲」 is the original score ----------
   state.level = Math.max(1, Math.min(5, +ls.get('level', 2) || 2));
@@ -375,45 +380,95 @@
     } catch (e) { say('#open-msg', '開けませんでした：' + (e && e.message || e)); }
   }
   // ---------- photos of printed music ----------
-  async function photoPixels(file) {
-    let src;
-    try { src = await createImageBitmap(file, { imageOrientation: 'from-image' }); }
-    catch (e) { src = await new Promise((res, rej) => { const im = new Image(); im.onload = () => res(im); im.onerror = () => rej(new Error('画像を開けません')); im.src = URL.createObjectURL(file); }); }
-    const w0 = src.width || src.naturalWidth, h0 = src.height || src.naturalHeight, k = Math.min(1, 4200 / Math.max(w0, h0));
-    const c = el('canvas', { width: Math.round(w0 * k), height: Math.round(h0 * k) }), g = c.getContext('2d', { willReadFrequently: true });
-    g.fillStyle = '#fff'; g.fillRect(0, 0, c.width, c.height); g.drawImage(src, 0, 0, c.width, c.height);
-    const d = g.getImageData(0, 0, c.width, c.height);
-    if (src.close) src.close(); c.width = c.height = 1;
-    return { data: d.data, width: d.width, height: d.height };
+  // A camera picture is 12 to 48 megapixels and a phone has little memory to spare, so the photo is never copied
+  // at full size: it is drawn a band at a time, already at the size the reader works at, and kept as grey levels.
+  const PHOTO_SIDE = 4000, PHOTO_SIDE_LITE = 2800;
+  async function photoGray(file, side) {
+    const url = URL.createObjectURL(file), im = new Image();
+    try {
+      await new Promise((res, rej) => { im.onload = res; im.onerror = () => rej(new Error('画像を開けません')); im.src = url; });
+      const w0 = im.naturalWidth, h0 = im.naturalHeight; if (!w0 || !h0) throw new Error('画像を開けません');
+      const k = Math.min(1, side / Math.max(w0, h0)), w = Math.max(1, Math.round(w0 * k)), h = Math.max(1, Math.round(h0 * k));
+      // Best is a decode straight to (about) the wanted size: the full-size picture then never exists in memory.
+      // A result is accepted only if it has the shape the picture is shown in, i.e. it is turned the same way.
+      let src = im, sw = w0, sh = h0;
+      const shaped = (a, b) => Math.abs(a / b - w0 / h0) < 0.01;
+      const eighths = Math.max(1, Math.min(8, Math.ceil(8 * Math.max(w / w0, h / h0) - 1e-6)));           // JPEG can be decoded at n/8 size
+      if (eighths < 8 && /jpe?g$/i.test(file.type || file.name) && window.ImageDecoder && window.VideoFrame && 'rotation' in VideoFrame.prototype) {
+        try {
+          const dec = new ImageDecoder({ data: file.stream(), type: 'image/jpeg', desiredWidth: Math.ceil(w0 * eighths / 8), desiredHeight: Math.ceil(h0 * eighths / 8) });
+          const f = (await dec.decode()).image; dec.close();
+          // (the frame is turned into a plain picture once: drawing bands from the frame itself copies it every time)
+          const bm = f.displayWidth >= w * 0.95 && shaped(f.displayWidth, f.displayHeight) ? await createImageBitmap(f) : null; f.close();
+          if (bm && shaped(bm.width, bm.height)) { src = bm; sw = bm.width; sh = bm.height; } else if (bm) bm.close();
+        } catch (e) { /* the next way */ }
+      }
+      if (src === im && window.createImageBitmap) {
+        try {
+          const bm = await createImageBitmap(file, k < 1 ? { imageOrientation: 'from-image', resizeWidth: w, resizeQuality: 'high' } : { imageOrientation: 'from-image' });
+          if (bm.width === w && Math.abs(bm.height - h) <= 2) { src = bm; sw = bm.width; sh = bm.height; } else if (bm.close) bm.close();
+        } catch (e) { /* older browsers: the picture itself is drawn, below */ }
+      }
+      if (src !== im) im.src = '';
+      const rows = Math.max(4, Math.floor(1e6 / w)), gray = new Uint8Array(w * h);
+      const c = el('canvas', { width: w, height: Math.min(rows, h) }), g = c.getContext('2d', { willReadFrequently: true });
+      g.imageSmoothingEnabled = true; g.imageSmoothingQuality = 'high';
+      for (let y = 0, band = 0; y < h; y += rows, band++) {
+        const hs = Math.min(rows, h - y);
+        g.fillStyle = '#fff'; g.fillRect(0, 0, c.width, c.height);
+        g.drawImage(src, 0, y * sh / h, sw, hs * sh / h, 0, 0, w, hs);
+        const d = g.getImageData(0, 0, w, hs).data;
+        for (let i = 0, o = y * w, e = w * hs; i < e; i++) gray[o + i] = 0.299 * d[4 * i] + 0.587 * d[4 * i + 1] + 0.114 * d[4 * i + 2];
+        if (band % 4 === 3) await sleep(0);
+      }
+      if (src !== im && src.close) src.close();
+      c.width = c.height = 1;
+      return { gray, width: w, height: h };
+    } finally { im.onload = im.onerror = null; im.src = ''; URL.revokeObjectURL(url); }
   }
-  function readPhotos(images, title, onProgress) {
+  // a small picture of the page for the strip under the button, made from the grey levels (no second decode of the photo)
+  function photoThumb(pg, label) {
+    const hh = 240, k = pg.height / hh, ww = Math.max(1, Math.round(pg.width / k)), c = el('canvas', { width: ww, height: hh }), g = c.getContext('2d'), im = g.createImageData(ww, hh);
+    for (let y = 0; y < hh; y++) for (let x = 0; x < ww; x++) { const v = pg.gray[Math.min(pg.height - 1, Math.floor((y + 0.5) * k)) * pg.width + Math.min(pg.width - 1, Math.floor((x + 0.5) * k))], q = 4 * (y * ww + x); im.data[q] = im.data[q + 1] = im.data[q + 2] = v; im.data[q + 3] = 255; }
+    g.putImageData(im, 0, 0); c.setAttribute('role', 'img'); c.setAttribute('aria-label', label);
+    return c;
+  }
+  // pages: [{ gray, width, height }]. Their memory is handed over to the reader, not copied; `again` makes them afresh.
+  function readPhotos(pages, title, onProgress, again) {
     return new Promise(async (resolve, reject) => {
       let worker = null;
       try { worker = new Worker('js/omr-worker.js'); } catch (e) { worker = null; }
-      const here = async () => { await loadScript('js/omr.js'); await sleep(30); const r = window.OMR.read(images, { title }); resolve(r ? { abc: r.abc, info: r.info } : null); };
+      const here = async () => { await loadScript('js/omr.js'); await sleep(30); const imgs = pages.every(p => p.gray.length) ? pages : await again(); const r = window.OMR.read(imgs, { title }); resolve(r ? { abc: r.abc, info: r.info } : null); };
       if (!worker) { try { await here(); } catch (e) { reject(e); } return; }
       let started = false;
       worker.onmessage = ev => { started = true; const m = ev.data; if (m.progress != null) onProgress(m.progress); else { worker.terminate(); if (m.error) reject(new Error(m.error)); else resolve(m.result); } };
       worker.onerror = async () => { worker.terminate(); if (started) { reject(new Error('読み取りの途中で止まりました')); return; } try { await here(); } catch (e) { reject(e); } };
-      worker.postMessage({ images, title });
+      try { worker.postMessage({ images: pages, title }, pages.map(p => p.gray.buffer)); }
+      catch (e) { worker.terminate(); try { await here(); } catch (e2) { reject(e2); } }
     });
   }
   async function openPhotos(files) {
     files = [...files].filter(f => /^image\//.test(f.type) || /\.(jpe?g|png|webp|gif|bmp|heic)$/i.test(f.name));
     if (!files.length || state.busy) return;
     state.busy = true; say('#photo-msg', '');
+    const lite = !!ls.get('photoLite', false), side = lite ? PHOTO_SIDE_LITE : PHOTO_SIDE;
+    work.set({ kind: 'photo', lite });
     const bar = $('#photo-bar'), prog = (label, f) => { $('#photo-progress').hidden = false; $('#photo-label').textContent = label; bar.classList.toggle('busy', f == null); bar.firstElementChild.style.width = f == null ? '' : (f * 100).toFixed(0) + '%'; };
     const thumbs = $('#photo-thumbs'); thumbs.textContent = ''; thumbs.hidden = true;
     try {
-      const images = [];
-      for (let i = 0; i < files.length; i++) {
-        prog('写真を開いています（' + (i + 1) + ' / ' + files.length + '）', null); await sleep(30);
-        try { images.push(await photoPixels(files[i])); } catch (e) { throw userErr('「' + files[i].name + '」を画像として開けませんでした。JPEG か PNG で試してください。'); }
-        const im = el('img', { alt: (i + 1) + ' ページ目の写真' }); im.src = URL.createObjectURL(files[i]); thumbs.append(im);
-      }
+      const load = async show => {
+        const pages = [];
+        for (let i = 0; i < files.length; i++) {
+          if (show) { prog('写真を開いています（' + (i + 1) + ' / ' + files.length + '）', null); await sleep(30); }
+          try { pages.push(await photoGray(files[i], side)); } catch (e) { throw userErr('「' + files[i].name + '」を画像として開けませんでした。JPEG か PNG で試してください。'); }
+          if (show) thumbs.append(photoThumb(pages[i], (i + 1) + ' ページ目の写真'));
+        }
+        return pages;
+      };
+      const pages = await load(true);
       prog('楽譜を読み取っています', files.length > 1 ? 0 : null);
       const title = baseName(files[0].name);
-      const res = await readPhotos(images, title, f => prog('楽譜を読み取っています', files.length > 1 ? f : null));
+      const res = await readPhotos(pages, title, f => prog('楽譜を読み取っています', files.length > 1 ? f : null), () => load(false));
       if (!res || !res.info.notes) throw userErr('五線や音符を見つけられませんでした。紙を平らにして、真上から明るい場所で撮った写真で試してください。楽譜が小さく写っているときは、近づいて1ページを分けて撮ると読み取りやすくなります。');
       const I = res.info;
       thumbs.hidden = false;
@@ -422,7 +477,19 @@
       say('#photo-msg', I.systems + ' 段・' + I.bars + ' 小節・' + I.notes + ' 個の音符を読み取りました。' + (I.oddBars ? '拍の数が合わない小節が ' + I.oddBars + ' つあります（読み違いのある所です）。' : '') + '元の写真と見くらべて、ちがう所は「楽譜データ（ABC）を手で直す」で直してください。' + (I.skipped ? '（段の組み方がほかとちがう ' + I.skipped + ' 段は飛ばしました。）' : ''), true);
     } catch (e) {
       say('#photo-msg', e && e.user ? e.message : '読み取りの途中で止まりました（' + (e && e.message || e) + '）。');
-    } finally { $('#photo-progress').hidden = true; state.busy = false; }
+    } finally { $('#photo-progress').hidden = true; state.busy = false; work.clear(); }
+  }
+  // while a picker (or the camera) is open the page is the likeliest to be reloaded: note which one it was
+  [['media-file', 'make'], ['photo-file', 'photo'], ['score-file', 'open']].forEach(([id, tab]) => {
+    const inp = $('#' + id), done = () => { const w = work.get(); if (w && w.kind === 'pick') work.clear(); };
+    inp.addEventListener('click', () => { if (!state.busy) work.set({ kind: 'pick', tab }); });
+    inp.addEventListener('change', done); inp.addEventListener('cancel', done);
+  });
+  { // closed without choosing, on browsers that do not say so: a later sign of life in the page settles it
+    const stale = () => { const w = work.get(); if (w && w.kind === 'pick' && Date.now() - w.t > 1500) work.clear(); };
+    window.addEventListener('focus', () => setTimeout(stale, 4000));
+    document.addEventListener('visibilitychange', () => { if (!document.hidden) setTimeout(stale, 4000); });
+    document.addEventListener('pointerdown', stale);
   }
   $('#photo-file').addEventListener('change', e => { const fs = e.target.files; if (fs && fs.length) openPhotos(fs); e.target.value = ''; });
   $('#score-file').addEventListener('change', e => { const f = e.target.files[0]; if (f) openScoreFile(f); e.target.value = ''; });
@@ -454,21 +521,52 @@
   const fmtSec = s => s >= 90 ? Math.round(s / 60) + ' 分' : Math.max(5, Math.round(s / 5) * 5) + ' 秒';
   const userErr = m => Object.assign(new Error(m), { user: true });
 
+  // one file of the piano model's weights as plain bytes
+  const B64 = (() => { const t = new Uint8Array(256), a = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/'; for (let i = 0; i < 64; i++) t[a.charCodeAt(i)] = i; return t; })();
+  async function shardBytes(name) {
+    const src = 'lib/oaf/' + name + '.js';
+    try {
+      // The file is a script holding one long piece of text. Read as data it leaves nothing behind;
+      // run as a script, the browser would keep all of its text for as long as the page lives.
+      const r = await fetch(src); if (!r.ok) throw new Error('not found');
+      const u = new Uint8Array(await r.arrayBuffer());
+      let a = -1, seen = 0; for (let i = 0; i < u.length && seen < 3; i++) if (u[i] === 39) { seen++; a = i; }
+      let b = u.length - 1; while (b > a && u[b] !== 39) b--;
+      if (seen < 3 || b <= a + 4 || (b - a - 1) % 4) throw new Error('unexpected file');
+      let pad = 0; if (u[b - 1] === 61) pad++; if (u[b - 2] === 61) pad++;
+      const out = new Uint8Array((b - a - 1) / 4 * 3 - pad); let o = 0;
+      for (let i = a + 1; i < b; i += 4) {
+        const x = (B64[u[i]] << 18) | (B64[u[i + 1]] << 12) | (B64[u[i + 2]] << 6) | B64[u[i + 3]];
+        out[o++] = x >> 16; if (o < out.length) out[o++] = (x >> 8) & 255; if (o < out.length) out[o++] = x & 255;
+      }
+      return out.buffer;
+    } catch (e) {
+      // where the page may not read its own files as data: the script route
+      await loadScript(src);
+      const b64 = window.OAF_SHARDS[name]; delete window.OAF_SHARDS[name];
+      const bin = atob(b64), out = new Uint8Array(bin.length); for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
+      return out.buffer;
+    }
+  }
+
   async function run() {
     const f = state.pick; if (!f || state.busy) return;
-    if (f.size > 400e6) { say('#make-msg', 'ファイルが大きすぎます（400 MB まで）。動画を短く切るか、音声だけを書き出してから選んでください。'); return; }
     state.busy = true; state.cancel = false; $('#run').disabled = true; say('#make-msg', '');
     try { $('#media-preview').pause(); } catch (e) { /* not playing */ }
+    const mode = listenMode(), note = o => work.set(Object.assign({ kind: 'audio', mode }, o));
     try {
-      progress('ファイルから音を取り出しています', null, f.size > 60e6 ? '大きなファイルは少し時間がかかります。' : '');
+      note({ stage: 'decode' });
+      progress('ファイルから音を取り出しています', null, '');
       await sleep(30);
-      let buf;
-      try { buf = await AudioKit.decode(f); }
-      catch (e) { throw userErr('このファイルの音を読み取れませんでした。MP3・M4A・WAV・MP4 のどれかで試してください。'); }
-      const s0 = Math.max(0, parseFloat($('#range-start').value) || 0);
-      const s1 = Math.min(buf.duration, parseFloat($('#range-end').value) || buf.duration);
+      const s0 = Math.max(0, parseFloat($('#range-start').value) || 0), want = parseFloat($('#range-end').value) || 0;
+      let src;
+      // for MP4 and MOV only the sound of the wanted stretch is read, so the size of the video does not matter
+      try { src = await AudioKit.open(f, s0, want, { maxWhole: 400e6 }); }
+      catch (e) { throw userErr(e && e.tooBig ? 'このファイルは音だけを取り出せない形式で、まるごと読むには大きすぎます（400 MB まで）。MP4 か MOV の動画にするか、音声だけを書き出してから選んでください。' : 'このファイルの音を読み取れませんでした。MP3・M4A・WAV・MP4 のどれかで試してください。'); }
+      const s1 = Math.min(src.total, src.offset + src.buf.duration, want || Infinity);
       if (s1 - s0 < 1) throw userErr('聴き取る範囲が短すぎます。「ここから」「ここまで」を確かめてください。');
-      const mono = await AudioKit.toMono(buf, s0, s1);
+      const mono = await AudioKit.toMono(src.buf, s0 - src.offset, s1 - src.offset);
+      src = null;                                        // only the mono samples are kept from here on
       let peak = 0; for (let i = 0; i < mono.length; i++) { const a = Math.abs(mono[i]); if (a > peak) peak = a; }
       if (peak < 0.003) throw userErr('この範囲には音が入っていないようです。');
       if (peak < 0.5) { const g = 0.9 / peak; for (let i = 0; i < mono.length; i++) mono[i] *= g; }
@@ -476,36 +574,35 @@
       progress('聴き取りの準備をしています', null, '');
       await loadScript('lib/transcriber.js');
       let backend = await window.Transcriber.load();
-      const T = window.Transcriber, thorough = $('#mode-thorough').checked;
+      const T = window.Transcriber, thorough = mode === 'thorough';
       let raw = null, engine = 'basic';
       // the piano model is too heavy without the graphics chip: such devices keep the lighter method
-      if (backend === 'webgl' && T.transcribe) {
+      if (backend === 'webgl' && T.transcribe && mode !== 'light') {
         try {
           if (!T.pianoReady()) {
-            // the weights come as scripts holding base64 text, a few megabytes each
+            note({ stage: 'model' });
             await loadScript('lib/oaf/weights.js');
             const man = window.OAF_MANIFEST, total = man.reduce((n, g) => n + g.paths.length, 0); let done = 0;
             await T.loadPiano(man, async name => {
               progress('ピアノ用の聴き取りモデルを読み込んでいます', done / total, '初回だけ約 40 MB を読み込みます。');
-              await loadScript('lib/oaf/' + name + '.js');
-              const b64 = window.OAF_SHARDS[name]; delete window.OAF_SHARDS[name];
-              const bin = atob(b64), out = new Uint8Array(bin.length); for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
+              const bytes = await shardBytes(name);
               done++; await sleep(0);
-              return out.buffer;
+              return bytes;
             });
           }
-          const gain = peak < 0.5 ? 0.9 / peak : 1;
-          const getAudio = async (sr, speed) => { if (sr === AudioKit.TARGET && speed === 1) return mono; const a = await AudioKit.render(buf, s0, s1, sr, speed); if (gain !== 1) for (let i = 0; i < a.length; i++) a[i] *= gain; return a; };
+          // the other speeds and sample rates are worked out from the mono samples, a slice at a time
+          const getAudio = async (sr, speed) => sr === AudioKit.TARGET && speed === 1 ? mono : AudioKit.resampleAsync(mono, AudioKit.TARGET, sr, speed);
           const t0 = performance.now(), names = thorough ? ['聴き取り 1 回目', '聴き取り 2 回目（半音上げて）', '聴き取り 3 回目（半音下げて）', '音の出だしを細かく合わせています'] : ['聴き取っています', '音の出だしを細かく合わせています'];
-          raw = await T.transcribe(getAudio, { thorough, shouldCancel: () => state.cancel, onProgress: (stage, p) => { const sec = (performance.now() - t0) / 1000; progress(names[Math.min(stage, names.length - 1)], p, p > 0.03 && p < 1 ? 'あと約 ' + fmtSec(sec / p * (1 - p)) : ''); } });
+          let at = -1;
+          raw = await T.transcribe(getAudio, { thorough, shouldCancel: () => state.cancel, onProgress: (stage, p) => { if (stage !== at) { at = stage; note({ stage: 'listen', pass: stage }); } const sec = (performance.now() - t0) / 1000; progress(names[Math.min(stage, names.length - 1)], p, p > 0.03 && p < 1 ? 'あと約 ' + fmtSec(sec / p * (1 - p)) : ''); } });
           engine = 'piano';
         } catch (e) {
           if (e && e.cancelled) throw e;
           raw = null;                                    // model files missing, or the graphics chip gave up: use the lighter method below
         }
       }
-      buf = null;
       if (!raw) {
+        note({ stage: 'listen', pass: 0, light: true });
         const listen = () => {
           const t0 = performance.now();
           return T.infer(mono, p => {
@@ -526,11 +623,11 @@
       state.take = { kind: 'audio', raw, backend, engine, thorough: engine === 'piano' && thorough, fileName: f.name, dirty: true, opts: defaultOpts(baseName(f.name)) };
       if (!rebuildTake(true)) { state.take = null; throw userErr('音符を見つけられませんでした。ピアノの音がはっきり入っている範囲で試してください。'); }
       const I = state.take.result.info;
-      say('#make-msg', I.count + ' 個の音を聴き取り、' + I.bars + ' 小節の楽譜にしました。合わないところは「採譜の調整」で直せます。' + (engine === 'piano' ? '' : '（この端末ではピアノ用の高精度な方式が使えなかったため、軽い方式で聴き取りました。）'), true);
+      say('#make-msg', I.count + ' 個の音を聴き取り、' + I.bars + ' 小節の楽譜にしました。合わないところは「採譜の調整」で直せます。' + (engine === 'piano' ? '' : mode === 'light' ? '（「軽い」方式で聴き取りました。）' : '（この端末ではピアノ用の高精度な方式が使えなかったため、軽い方式で聴き取りました。）'), true);
     } catch (e) {
       if (e && e.cancelled) say('#make-msg', '中止しました。');
       else say('#make-msg', e && e.user ? e.message : '処理の途中で止まりました（' + (e && e.message || e) + '）。範囲を短くして試してください。');
-    } finally { progress(null); state.busy = false; $('#run').disabled = false; }
+    } finally { progress(null); state.busy = false; $('#run').disabled = false; work.clear(); }
   }
   $('#run').addEventListener('click', run);
   $('#cancel').addEventListener('click', () => { state.cancel = true; $('#progress-label').textContent = '中止しています'; });
@@ -835,4 +932,28 @@
   renderMine();
   openLibrary(ls.get('last', 'twinkle'), false);
   { const cur = lib.rows.find(r => r.btn.getAttribute('aria-current')); if (cur) $('#songs').scrollTop = Math.max(0, cur.li.offsetTop - 84); }
+
+  // ---------- after a reload in the middle of work ----------
+  (function recover() {
+    const w = work.get(); work.clear();
+    if (!w || !w.t || Date.now() - w.t > 20 * 60000) return;
+    const why = '（スマートフォンでメモリが足りなくなると起こります。ほかのアプリやタブを閉じると起こりにくくなります）';
+    if (w.kind === 'pick' && TABS.includes(w.tab)) {
+      showTab(w.tab);
+      say('#' + (w.tab === 'make' ? 'make' : w.tab === 'photo' ? 'photo' : 'open') + '-msg', 'ファイルを選んでいる間に、このページが読み込み直されました' + why + '。お手数ですが、もう一度選んでください。' + (w.tab === 'photo' ? 'その場で撮るより、先にカメラで撮っておいた写真をえらぶ方が安定します。' : ''));
+    } else if (w.kind === 'photo') {
+      showTab('photo');
+      if (!w.lite) ls.set('photoLite', true);
+      say('#photo-msg', '写真を読み取っている途中で、このページが読み込み直されました' + why + '。' + (w.lite ? '1ページを上半分・下半分に分けて撮るなど、写真を分けて試してください。' : '次からは写真を小さくしてから読み取ります。お手数ですが、もう一度写真をえらんでください。'));
+    } else if (w.kind === 'audio') {
+      showTab('make');
+      let text = '音を取り出している途中で、このページが読み込み直されました' + why + '。もう一度ファイルをえらび、「ここから」「ここまで」で範囲を短くして試してください。';
+      if (w.stage === 'model' || w.stage === 'listen') {
+        const next = w.light || w.mode === 'light' ? null : w.mode === 'thorough' && w.stage === 'listen' && w.pass >= 1 ? 'quick' : 'light';
+        if (next) setListenMode(next);
+        text = '聴き取りの途中で、このページが読み込み直されました' + why + '。' + (next ? '聴き取り方を「' + (next === 'quick' ? 'はやい' : '軽い') + '」に切りかえました。お手数ですが、もう一度ファイルをえらんでください。' : 'もう一度ファイルをえらび、「ここから」「ここまで」で範囲を短くして試してください。');
+      }
+      say('#make-msg', text);
+    }
+  })();
 })();
