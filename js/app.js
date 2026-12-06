@@ -70,7 +70,7 @@
   });
 
   // ---------- library: search, genres, list ----------
-  const GENRES = [['all', 'すべて'], ['japan', '日本の歌'], ['kids', 'こどもの歌'], ['folk', '世界の愛唱歌'], ['xmas', 'クリスマス'], ['hymn', '讃美歌・ゴスペル'], ['classic', 'クラシック'], ['dance', 'マーチ・ワルツ・ラグ'], ['pops', 'なつかしのポピュラー']];
+  const GENRES = [['all', 'すべて'], ['japan', '日本の歌'], ['baby', '赤ちゃん・わらべうた'], ['kids', 'こどもの歌'], ['folk', '世界の愛唱歌'], ['xmas', 'クリスマス'], ['hymn', '讃美歌・ゴスペル'], ['classic', 'クラシック'], ['dance', 'マーチ・ワルツ・ラグ'], ['pops', 'なつかしのポピュラー']];
   const GNAME = Object.fromEntries(GENRES);
   // search ignores kana type, case, spaces and punctuation
   const fold = t => String(t || '').toLowerCase().normalize('NFKC').replace(/[\u30a1-\u30f6]/g, c => String.fromCharCode(c.charCodeAt(0) - 0x60)).replace(/[\s・、。，,.'’\-‐–—ー（）()「」\/／]/g, '');
