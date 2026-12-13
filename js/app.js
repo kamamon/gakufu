@@ -153,13 +153,14 @@
   const MAGS = [0.6, 0.7, 0.8, 0.9, 1, 1.15, 1.3, 1.5, 1.75, 2];
   state.mag = +ls.get('mag', 1) || 1;            // remembered note size
   state.names = !!ls.get('names', false);         // ドレミ under the notes
+  state.fingers = ['all', 'key'].indexOf(ls.get('fingers', 'off')) >= 0 ? ls.get('fingers', 'off') : 'off';   // finger numbers: off, on every note, or only where the hand moves
   function showScore(sc, scroll) {
     stopPlay();
     state.score = sc; state.visual = null; state.osmd = null;
     clearPages();
     $('#adjust').hidden = !sc.take;
     const xml = sc.kind === 'xml';
-    ['#play', '#rb-play', '#names', '#rb-names', '#save-midi', '#save-abc', '#editor', '#phead'].forEach(id => { $(id).hidden = xml; });
+    ['#play', '#rb-play', '#names', '#rb-names', '#fingers', '#rb-fingers', '#save-midi', '#save-abc', '#editor', '#phead'].forEach(id => { $(id).hidden = xml; });
     if (!xml && document.activeElement !== $('#abc-text')) $('#abc-text').value = sc.abc;
     renderScreen();
     markShelf(); syncLevels();
@@ -178,28 +179,131 @@
     }
     return out;
   }
-  const abcForDisplay = sc => { const head = SK.splitHead(sc.abc); return { head, src: state.names ? SK.withNoteNames(head.body) : head.body }; };
+  // what is drawn: the score itself, with finger numbers and note names written in when they are switched on.
+  // The stored score, the editor, playback and the ABC/MIDI files stay as they are.
+  const abcForDisplay = sc => {
+    const head = SK.splitHead(sc.abc); let src = head.body;
+    if (state.fingers !== 'off' && window.Fingering) src = window.Fingering.annotate(src, state.fingers, ABCJS);
+    if (state.names) src = SK.withNoteNames(src);
+    return { head, src };
+  };
+
+  // ---------- drawing a score as one picture per system ----------
+  // The notation library draws one tall picture, cuts it into systems, and leaves a fixed height (and, when drawn
+  // small, a fixed width) on the element it drew into. Three things went wrong with that and are put right here:
+  // the fixed height was a little too short for the systems, so the end of every score was cut off; every cut was
+  // made at the bottom edge of the system above, so marks reaching up past it (high notes, 1st/2nd endings) lost
+  // their tops; and a short last line stopped in the middle of the paper as if the music broke off.
+  function fitSystems(host, scale, want) {
+    host.style.height = ''; host.style.width = ''; host.style.overflow = '';
+    const svgs = [...host.querySelectorAll('svg')], box = e => { try { return e.getBBox(); } catch (x) { return null; } };
+    // A 1st/2nd ending that begins with the first bar of a line is drawn by the library at the very end of the line
+    // above, out past the staff, and the line it belongs to gets the bracket without its number. Put it where it belongs.
+    svgs.forEach((svg, i) => {
+      const next = svgs[i + 1]; if (!next) return;
+      let end = 0; for (const st of svg.querySelectorAll('.abcjs-staff')) { const b = box(st); if (b) end = Math.max(end, b.x + b.width); }
+      for (const d of [...svg.querySelectorAll('.abcjs-ending')]) {
+        const label = d.querySelector('text'), db = box(d);
+        if (!end || !label || !db || db.x < end - 1.5) continue;
+        const cont = [...next.querySelectorAll('.abcjs-ending')].find(c => !c.querySelector('text')), cb = cont && box(cont), line = cont && cont.querySelector('path');
+        if (!cb || !line) continue;
+        const x = cb.x + 5, y = cb.y + (parseFloat(label.getAttribute('y')) - db.y);
+        if (!isFinite(y)) continue;
+        label.setAttribute('x', x); label.setAttribute('y', y); label.querySelectorAll('tspan[x]').forEach(t => t.setAttribute('x', x));
+        line.setAttribute('d', line.getAttribute('d') + ' M ' + cb.x + ' ' + cb.y + ' L ' + cb.x + ' ' + (cb.y + 20));
+        cont.append(label); d.remove();
+      }
+    });
+    let staff = 0, marks = 0; const wide = [];
+    for (const svg of svgs) {
+      const g = svg.querySelector(':scope > g'), vb = svg.viewBox && svg.viewBox.baseVal;
+      if (!g || !vb || !vb.width) continue;
+      const bb = box(g);
+      if (!bb || (!bb.width && !bb.height)) continue;
+      // every system gets the box of its own marks, with a little air for the thickness of the lines
+      const top = Math.min(vb.y, bb.y - 2), bottom = Math.max(vb.y + vb.height, bb.y + bb.height + 2), h = bottom - top;
+      if (top !== vb.y || h !== vb.height) {
+        svg.setAttribute('viewBox', vb.x + ' ' + top + ' ' + vb.width + ' ' + h); svg.setAttribute('height', h);
+        if (svg.parentNode && svg.parentNode !== host) svg.parentNode.style.height = h * scale + 'px';
+      }
+      let end = 0;
+      for (const st of svg.querySelectorAll('.abcjs-staff')) { const sb = box(st); if (sb) end = Math.max(end, (sb.x + sb.width) * scale); }
+      // The library's lines come out a little long or short of the width asked for, and once one line is long it
+      // makes all the following ones that long too. A system that is within 6% is drawn that much narrower or wider,
+      // so that every staff ends at exactly the same place.
+      let k = 1;
+      if (end && Math.abs(end - want) > 0.2 && Math.abs(end - want) <= want * 0.06) {
+        k = want / end;
+        svg.setAttribute('viewBox', vb.x + ' ' + top + ' ' + vb.width / k + ' ' + h); svg.setAttribute('preserveAspectRatio', 'none');
+      }
+      else if (end > want) wide.push({ svg, k: want / end });
+      marks = Math.max(marks, (bb.x + bb.width) * scale * k); staff = Math.max(staff, end * k);
+    }
+    return { staff, marks, wide };                  // right ends of the longest staff and of the furthest mark, in pixels
+  }
+  // o: { scale, width (pixels available), padRight, wrap(effective width) }. Returns { tune, scale }.
+  function drawAbc(host, src, o) {
+    let scale = o.scale || 1, tune = null, padR = Math.ceil((o.padRight || 6) * Math.max(1, scale));
+    const least = scale * 0.8;
+    const render = extra => {
+      const v = ABCJS.renderAbc(host, src, Object.assign({ add_classes: true, scale, staffwidth: o.width - padR - 1, oneSvgPerLine: true, paddingleft: 0, paddingright: padR, paddingtop: 0, paddingbottom: 0 }, extra));
+      return v && v[0];
+    };
+    const barsPerLine = t => (t && t.lines || []).filter(l => l.staff).map(l => l.staff[0].voices[0].filter(e => e.el_type === 'bar').length);
+    const lastEnd = () => { const all = host.querySelectorAll('svg'), last = all[all.length - 1]; let e = 0; if (last) for (const st of last.querySelectorAll('.abcjs-staff')) { try { const b = st.getBBox(); e = Math.max(e, b.x + b.width); } catch (x) { /* not drawn */ } } return e * scale; };
+    for (let pass = 0; pass < 4; pass++) {
+      const want = o.width - padR - 1, wrap = { wrap: o.wrap(o.width / scale) };
+      tune = render(wrap);
+      // The last line is stretched to the full width like the others. Asking the library for that while it divides the
+      // music into lines makes it give up dividing on some scores, so its line breaks are taken over and the score is
+      // drawn once more with exactly those breaks.
+      const lines = tune && tune.lines || [], a = barsPerLine(tune), end = lastEnd();
+      if (a.length && end && end < want - 3 && !lines.slice(lines.findIndex(l => l.staff)).some(l => !l.staff)) {
+        const breaks = []; let n = 0; for (let k = 0; k < a.length - 1; k++) { n += a[k]; breaks.push(n - 1); }
+        let t2 = null; try { t2 = render({ lineBreaks: [breaks], format: { stretchlast: 1 } }); } catch (e) { t2 = null; }
+        if (t2 && barsPerLine(t2).join() === a.join()) tune = t2; else tune = render(wrap);
+      }
+      const m = fitSystems(host, scale, want);
+      const long = Math.max(0, m.staff - want), past = Math.max(0, m.marks - m.staff);
+      if (long > 0.75 && (pass === 3 || scale <= least + 1e-9)) {
+        // still too much music in some bar for this width: those systems alone are drawn smaller, so that nothing runs off the paper
+        for (const w of m.wide) {
+          const vb = w.svg.viewBox.baseVal, h = vb.height;
+          w.svg.setAttribute('viewBox', vb.x + ' ' + vb.y + ' ' + vb.width / w.k + ' ' + h); w.svg.setAttribute('height', h * w.k);
+          if (w.svg.parentNode && w.svg.parentNode !== host) w.svg.parentNode.style.height = h * w.k * scale + 'px';
+        }
+        break;
+      }
+      if (pass === 3 || (long <= 0.75 && m.marks <= o.width - 0.5)) break;
+      if (long > 0.75) scale = Math.max(least, scale * want / m.staff * 0.997);       // bars that cannot be squeezed into the width: draw the score a little smaller
+      else {
+        // ties and endings that run on to the next line end past the staff: ask for a staff that much shorter
+        const pad = Math.ceil(1 + past);
+        if (pad <= padR) break;
+        padR = Math.min(pad, Math.round(o.width * 0.12));
+      }
+    }
+    return { tune, scale };
+  }
 
   let lastW = 0;
   function renderScreen() {
     const sc = state.score, paper = $('#paper');
     if (!sc) return;
+    paper.style.height = ''; paper.style.width = ''; paper.style.overflow = '';       // nothing left over from the score before
     const w = Math.max(240, Math.floor(paper.clientWidth));
     lastW = w;
     ['#names', '#rb-names'].forEach(id => $(id).setAttribute('aria-pressed', String(state.names)));
+    ['#fingers', '#rb-fingers'].forEach(id => { const b = $(id); b.setAttribute('aria-pressed', String(state.fingers !== 'off')); b.textContent = state.fingers === 'all' ? '指番号 全部' : state.fingers === 'key' ? '指番号 要所' : '指番号'; });
     if (sc.kind === 'xml') { renderXml(sc, paper, w); return; }
     paper.className = '';
-    const z = state.mag, eff = w / z;
+    const z = state.mag;
     try {
       const { head, src } = abcForDisplay(sc);
       $('#score-title').textContent = head.title || sc.title || '無題';
       $('#score-composer').textContent = head.composer || sc.composer || '';
-      const v = ABCJS.renderAbc(paper, src, {
-        add_classes: true, scale: z, staffwidth: w - 2 - (state.names ? 8 : 3), oneSvgPerLine: true,
-        wrap: { minSpacing: 1.7, maxSpacing: 2.8, preferredMeasuresPerLine: eff < 470 ? 2 : eff < 780 ? 3 : 4 },
-        paddingleft: 0, paddingright: state.names ? 8 : 3, paddingtop: 0, paddingbottom: 4,
-      });
-      state.visual = v && v[0];
+      state.visual = drawAbc(paper, src, { scale: z, width: w, padRight: state.names ? 8 : 6,
+        wrap: eff => ({ minSpacing: 1.7, maxSpacing: 2.8, preferredMeasuresPerLine: eff < 470 ? 2 : eff < 780 ? 3 : 4 }) }).tune;
       const nums = state.visual ? systemBarNumbers(state.visual) : []; let k = 0;
       [...paper.children].forEach(div => {
         if (!div.querySelector || !div.querySelector('.abcjs-staff')) return;
@@ -235,6 +339,9 @@
   ['#zoom-out', '#rb-out'].forEach(id => $(id).addEventListener('click', () => zoomBy(-1)));
   function toggleNames() { state.names = !state.names; ls.set('names', state.names); stopPlay(); clearPages(); renderScreen(); }
   ['#names', '#rb-names'].forEach(id => $(id).addEventListener('click', toggleNames));
+  // finger numbers: off → on every note → only where the hand moves → off
+  function toggleFingers() { state.fingers = state.fingers === 'off' ? 'all' : state.fingers === 'all' ? 'key' : 'off'; ls.set('fingers', state.fingers); stopPlay(); clearPages(); renderScreen(); }
+  ['#fingers', '#rb-fingers'].forEach(id => $(id).addEventListener('click', toggleFingers));
   if (window.ResizeObserver) new ResizeObserver(debounce(() => { const w = Math.floor($('#paper').clientWidth); if (w && Math.abs(w - lastW) > 4) { stopPlay(); renderScreen(); } }, 180)).observe($('#paper'));
 
   // full-screen reading: only the paper and a small floating bar remain
@@ -803,8 +910,7 @@
     const host = hiddenHost(W0 + 10);
     const lines = [];
     try {
-      const pad = state.names ? 12 : 0;
-      const tune = ABCJS.renderAbc(host, src, { add_classes: true, staffwidth: W0 - pad, wrap: { minSpacing: 1.6, maxSpacing: 2.8, preferredMeasuresPerLine: size === 'large' ? 3 : 4 }, oneSvgPerLine: true, paddingleft: 0, paddingright: pad, paddingtop: 0, paddingbottom: 0 })[0];
+      const tune = drawAbc(host, src, { scale: 1, width: W0, padRight: state.names ? 12 : 6, wrap: () => ({ minSpacing: 1.6, maxSpacing: 2.8, preferredMeasuresPerLine: size === 'large' ? 3 : 4 }) }).tune;
       const k = (PW - 2 * MX) / W0, nums = systemBarNumbers(tune); let n = 0;
       for (const s of host.querySelectorAll('svg')) { const im = await svgImage(s, k); if (s.querySelector('.abcjs-staff')) im.no = nums[n++]; lines.push(im); }
     } finally { host.remove(); }

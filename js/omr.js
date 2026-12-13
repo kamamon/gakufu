@@ -818,16 +818,31 @@
     use.forEach(s => s.bars.forEach(v => v.forEach(bar => { if (bar.length === 1 && bar[0].kind === 'rest' && bar[0].block && bar[0].dur === 1) bar[0].dur = barLen / 32; })));
     const small = use.some(s => s.bars.some(v => v.some(bar => bar.some(it => Math.round(it.dur * 64) % 4 !== 0)))), unit = small ? 1 / 32 : 1 / 16;
     // write it out
-    const voices = Array.from({ length: nV }, () => []), body = []; let barNo = 0, odd = 0, total = 0;
+    // A misread note or bar line leaves a bar too short or too long. Written out as read, the two hands would then
+    // drift apart for the rest of the line, so every bar is made the same length in all staves (the shorter ones are
+    // filled up with space), and a bar that holds several bars' worth of music is divided where the beats allow it.
+    const voices = Array.from({ length: nV }, () => []), body = []; let barNo = 0, odd = 0, total = 0, filled = 0, divided = 0;
+    const M = (([a, b]) => a / b)(metre.split('/').map(Number)), EPS = 1e-6;       // one bar of the metre, in whole notes
     for (const s of use) {
-      const nb = s.bars[0].length;
-      for (let v = 0; v < nV; v++) {
-        const toks = [];
-        for (let bi = 0; bi < nb; bi++) {
-          const bar = s.bars[v][bi], t = [];
-          let pos = 0, prevShort = false;
+      const nb = s.bars[0].length, lines = Array.from({ length: nV }, () => []);
+      for (let bi = 0; bi < nb; bi++) {
+        const bars = s.bars.map(v => v[bi] || []), lens = bars.map(sum), T = Math.max(...lens) > EPS ? Math.max(...lens) : M;
+        // places where a bar line can be added: whole bars from the start, where every staff has a note beginning (or nothing left)
+        const cuts = [];
+        if (T > M + EPS) for (let c = M; c < T - EPS; c += M) {
+          if (bars.every((bar, v) => { if (!bar.length || c >= lens[v] - EPS) return true; let p = 0; for (const it of bar) { if (Math.abs(p - c) < EPS) return true; p += it.dur; } return false; })) cuts.push(c);
+        }
+        if (cuts.length) divided++;
+        for (let v = 0; v < nV; v++) {
+          const bar = bars[v], parts = [[]];
+          let pos = 0, prevShort = false, ci = 0;
           const beat = /\/8$/.test(metre) && barLen % 12 === 0 ? 3 / 8 : 1 / 4;
+          const space = (from, to) => {                     // invisible rests from `from` to `to`, divided at the added bar lines
+            while (to - from > EPS) { const stop = ci < cuts.length && cuts[ci] < to - EPS ? cuts[ci] : to; if (stop - from > EPS) parts[parts.length - 1].push('x' + durTok(stop - from, unit)); if (stop < to - EPS) { parts.push([]); ci++; } from = stop; }
+          };
           for (const it of bar) {
+            if (ci < cuts.length && Math.abs(pos - cuts[ci]) < EPS) { parts.push([]); ci++; prevShort = false; }
+            const t = parts[parts.length - 1];
             const ev = { bar: barNo + bi, dur: it.dur, rest: it.kind === 'rest', dbg: it.dbg, dir: it.dir, filled: it.filled, dotted: it.dotted, pos: it.pos.map(p => dia(clefs[v], p)).sort((a, b) => a - b), acc: it.acc || {} };
             voices[v].push(ev);
             const short = !ev.rest && it.dur < 1 / 4 - 1e-9, onBeat = Math.abs(pos / beat - Math.round(pos / beat)) < 1e-6;
@@ -835,11 +850,12 @@
             if (t.length && short && prevShort && !onBeat) t[t.length - 1] += tok; else t.push(tok);      // no space = under one beam
             prevShort = short; pos += it.dur;
           }
-          if (bar.length) { total++; if (Math.round(sum(bar) * 32) !== barLen) odd++; }
-          toks.push(t.length ? t.join(' ') : 'x' + durTok(barLen / 32, unit));
+          if (bar.length) { total++; if (Math.round(lens[v] * 32) !== barLen) odd++; if (T - lens[v] > EPS) filled++; }
+          space(pos, T);
+          lines[v].push(parts.map(t => t.join(' ')).join(' | '));
         }
-        body.push((nV > 1 ? '[V:' + (v + 1) + '] ' : '') + toks.join(' | ') + ' |');
       }
+      for (let v = 0; v < nV; v++) body.push((nV > 1 ? '[V:' + (v + 1) + '] ' : '') + lines[v].join(' | ') + ' |');
       barNo += nb;
     }
     const head = ['X:1', 'T:' + (opt.title || ''), 'M:' + metre, 'L:' + (small ? '1/32' : '1/16')];
@@ -848,7 +864,7 @@
     if (nV > 1) clefs.forEach((c, v) => head.push('V:' + (v + 1) + ' clef=' + c));
     else if (clefs[0] === 'bass') head[head.length - 1] += ' clef=bass';
     const notesN = voices.reduce((a, v) => a + v.filter(e => !e.rest).length, 0);
-    return { abc: head.concat(body).join('\n') + '\n', voices, clefs, key, metre, info: { pages: pages.length, systems: use.length, skipped: sysList.length - use.length, bars: barNo, oddBars: odd, countedBars: total, notes: notesN, angle: pages[0].page.angle, interline: pages[0].page.interline, turned: pages[0].page.turned } };
+    return { abc: head.concat(body).join('\n') + '\n', voices, clefs, key, metre, info: { pages: pages.length, systems: use.length, skipped: sysList.length - use.length, bars: barNo, oddBars: odd, countedBars: total, filledBars: filled, dividedBars: divided, notes: notesN, angle: pages[0].page.angle, interline: pages[0].page.interline, turned: pages[0].page.turned } };
   };
 
   OMR._prep = { toGray, shrink, flatten, binarize, lineStats, thinMap, skewAngle, rotate, turn90, findStaves, lineAt, staffExtent, straighten };

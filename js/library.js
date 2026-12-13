@@ -54,8 +54,8 @@
   const elise = head('エリーゼのために（主題部）', 'L. v. ベートーヴェン', '3/8', '1/16', '1/8=126', 'Am') +
 `[V:1] e^d |: e^deB=dc | A2z CEA | B2z E^GB | c2z Ee^d |
 [V:2] z2 |: z6 | A,,E,A, z3 | E,,E,^G, z3 | A,,E,A, z3 |
-[V:1] e^deB=dc | A2z CEA | B2z EcB | [1 A2z2 e^d :| [2 A2z Bcd |
-[V:2] z6 | A,,E,A, z3 | E,,E,^G, z3 | [1 A,,E,A, z3 :| [2 A,,E,A, z3 |
+[V:1] e^deB=dc | A2z CEA | B2z EcB | [1 A2z2 e^d :| [2 A2z Bcd ||
+[V:2] z6 | A,,E,A, z3 | E,,E,^G, z3 | [1 A,,E,A, z3 :| [2 A,,E,A, z3 ||
 [V:1] |: e3 Gfe | d3 Fed | c3 Edc | B2z Eez |
 [V:2] |: C,G,C z3 | G,,G,B, z3 | A,,E,A, z3 | E,,E,E z3 |
 [V:1] zee' zz^d | ezz ^ded | e^deB=dc | A2z CEA |
