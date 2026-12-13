@@ -320,6 +320,9 @@
   // image -> flat grey page, ink mask, staves with straightened strips
   function locate(img) {
     const g0 = toGray(img), w0 = img.width, h0 = img.height;
+    // how soft the picture is: half-grey pixels for every dark one (a clean rendering has about one, a blurred small picture many)
+    let dark = 0, grey = 0; for (let i = 0; i < g0.length; i += 3) { const v = g0[i]; if (v < 90) dark++; else if (v < 190) grey++; }
+    const softness = grey / Math.max(1, dark);
     let best = null;
     for (let turn = 0; turn < 2 && !best; turn++) {
       let src = { g: g0, w: w0, h: h0 };
@@ -348,10 +351,10 @@
       const staves = findStaves(thin, w, h, st.interline, st.thick);
       if (!staves.length) continue;
       staves.forEach(s => staffExtent(s, thin, w, h, bin));
-      best = { w, h, bin, flat, thin, staves, interline: st.interline, thick: st.thick, angle: ang, turned: turn };
+      best = { w, h, bin, flat, thin, staves, interline: st.interline, thick: st.thick, angle: ang, turned: turn, grown: f < 0.6 ? Math.min(2.5, 1 / f) : 1 };
     }
     if (!best) return null;
-    for (const s of best.staves) s.strip = straighten(s, best.bin, best.w, best.h, best.flat);
+    for (const s of best.staves) { s.strip = straighten(s, best.bin, best.w, best.h, best.flat); s.strip.blurred = best.grown > 1.2 && softness >= 2.5; }
     best.bin = best.flat = best.thin = null;                       // the strips carry everything from here on
     return best;
   }
@@ -458,9 +461,12 @@
     const yOf = p => R0 + p * S / 2;
     const headAt = (cx, p) => { let m = 0, my = 0; for (let d = -1; d <= 1; d++) { const f = frac(fb, W, cx, Math.round(yOf(p)) + d, HEAD); if (f > m) { m = f; my = d; } } return [m, my]; };
     // beams and flags at one end of a stem: how many, and how far the stack of beams reaches along the stem
-    const scanEnd = (st, top) => {
+    // stop: where this stem's own note heads begin. Engravers shorten the stems of chords and of beamed notes, and a
+    // head that close to the tip must not be taken for a beam or a flag.
+    const scanEnd = (st, top, stop) => {
       let count = 0, depth = 0, beam = false;
-      const lo = top ? Math.max(0, st.a - px(0.6)) : Math.max(0, st.e - px(2.6)), hi = top ? Math.min(H - 1, st.a + px(2.6)) : Math.min(H - 1, st.e + px(0.6));
+      let lo = top ? Math.max(0, st.a - px(0.6)) : Math.max(0, st.e - px(2.6)), hi = top ? Math.min(H - 1, st.a + px(2.6)) : Math.min(H - 1, st.e + px(0.6));
+      if (stop != null) { if (top) hi = Math.min(hi, Math.round(stop)); else lo = Math.max(lo, Math.round(stop)); }
       for (const side of [-1, 1]) for (const d of [px(0.22), px(0.4)]) {
         const xs = (side < 0 ? st.x0 : st.x1) + side * d; if (xs < 0 || xs >= W) continue;
         let c = 0, dp = 0, bm = false;
@@ -516,6 +522,7 @@
       let run = 0, x = edge + side; while (x >= 0 && x < W && fb[cy * W + x] && run < px(1.9)) { x += side; run++; }
       if (run < px(1.55)) return false;
       const t1 = thick(edge + side * px(0.6), fb), t2 = thick(edge + side * px(1.45), n);          // (a sharp or flat touching a head is not solid there)
+      if (t1 > px(1.6) || t2 > px(1.6)) return false;      // taller than any beam: two heads a third apart, or the upright stroke of a sharp that touches the head
       return t1 > 0 && t2 >= px(0.3) && Math.abs(t2 - t1) <= 0.35 * t1;
     };
     const notes = [];
@@ -561,7 +568,9 @@
       heads.sort((a, c) => a.p - c.p);
       const tip = dir > 0 ? st.a : st.e, headY = dir > 0 ? yOf(heads[0].p) : yOf(heads[heads.length - 1].p);
       if (Math.abs(tip - headY) < px(2.0)) continue;                                // too short to be a stem
-      const tipEnd = dir > 0 ? endTop : endBot;
+      // (a small, blurred picture that had to be enlarged shows neither flags nor the end of a stem clearly; counting the
+      // whole end of the stem is the better guess there)
+      const tipEnd = !strip.blurred ? scanEnd(st, dir > 0, headY + (dir > 0 ? -px(0.8) : px(0.8))) : (dir > 0 ? endTop : endBot);
       let count = tipEnd.count;
       const fm = flagMass(st, dir > 0, headY);
       if (!tipEnd.beam && fm.cross && count < 2) {
@@ -612,6 +621,22 @@
       const top = (c.y0 - R0) / S, bot = (c.y1 - R0) / S;
       if (c.h >= 5.2 * S && c.w >= 1.6 * S && c.w <= 3.6 * S && top < -0.5 && bot > 4.3) { clef = 'treble'; prefix = Math.max(prefix, c.x1); c.used = 'clef'; }
       else if (top > -0.6 && top < 0.6 && c.h >= 2.4 * S && c.h <= 3.8 * S && c.w >= 1.6 * S && c.w <= 3.4 * S && c.size > 4 * S * S * 0.2) { clef = 'bass'; prefix = Math.max(prefix, c.x1 + px(0.8)); c.used = 'clef'; }
+    }
+    // A bass clef engraved in thin strokes falls into pieces where the staff lines cross it, and no single piece looks
+    // like a clef. Its two dots do not change: one in each of the two top spaces, one above the other, to the right
+    // of a shape that starts at the top line.
+    if (!clef) {
+      const dot = c => c.w >= px(0.2) && c.w <= px(0.62) && c.h >= px(0.2) && c.h <= px(0.62) && c.size / (c.w * c.h) >= 0.6 && c.x0 >= start + 1.2 * S && c.x0 <= start + 6.5 * S;
+      const at = (c, y) => Math.abs((c.y0 + c.y1) / 2 - (R0 + y * S)) <= 0.3 * S;
+      const ups = list.filter(c => dot(c) && at(c, 0.5)), downs = list.filter(c => dot(c) && at(c, 1.5));
+      for (const u of ups) {
+        const d = downs.find(c => Math.abs(c.x0 - u.x0) <= 0.25 * S); if (!d) continue;
+        const body = list.filter(c => c !== u && c !== d && c.x1 <= u.x0 + 0.3 * S && c.x0 >= start - 0.6 * S && c.y0 >= R0 - 0.7 * S && c.y1 <= R0 + 4.7 * S && c.size >= 20);
+        if (!body.some(c => Math.abs(c.y0 - R0) <= 0.6 * S && c.h >= 1.2 * S)) continue;
+        clef = 'bass'; prefix = Math.max(prefix, Math.max(u.x1, d.x1) + px(0.5));
+        body.concat([u, d]).forEach(c => { c.used = 'clef'; });
+        break;
+      }
     }
     // --- notes that survive: not inside the clef, inside this staff's share of the page
     let notes = r.notes.filter(nt => nt.stem.x > prefix + 2);
@@ -715,9 +740,20 @@
     for (const wn of wholes) items.push({ kind: 'note', x: wn.x, pos: [wn.p], dur: 1, dir: 0, heads: [{ p: wn.p, x: wn.x }], right: wn.x + 0.85 * S });
     for (const q of restsOK) items.push({ kind: 'rest', x: q.x, pos: [], dur: q.dur, block: q.block, right: q.c.x1 });
     items.sort((a, c) => a.x - c.x);
-    // dots: just right of a head, in a space
+    // staccato: a dot straight above or below the note, on the side of the heads (away from the stem)
     for (const d of dots) {
       if (inTime(d.x)) continue;
+      for (const it of items) {
+        if (it.kind !== 'note' || it.stacc) continue;
+        const lowest = it.heads.reduce((a, hd) => hd.p > a.p ? hd : a), highest = it.heads.reduce((a, hd) => hd.p < a.p ? hd : a);
+        const below = Math.abs(d.x - lowest.x) <= 0.5 * S && d.y - yOf(lowest.p) >= 0.55 * S && d.y - yOf(lowest.p) <= 1.8 * S;
+        const above = Math.abs(d.x - highest.x) <= 0.5 * S && yOf(highest.p) - d.y >= 0.55 * S && yOf(highest.p) - d.y <= 1.8 * S;
+        if ((it.dir >= 0 && below) || (it.dir <= 0 && above)) { it.stacc = true; d.stacc = true; break; }
+      }
+    }
+    // dots: just right of a head, in a space
+    for (const d of dots) {
+      if (inTime(d.x) || d.stacc) continue;
       let best = null;
       for (const it of items) {
         const gap = d.x - it.right; if (gap < -0.1 * S || gap > 1.5 * S) continue;
@@ -843,10 +879,10 @@
           for (const it of bar) {
             if (ci < cuts.length && Math.abs(pos - cuts[ci]) < EPS) { parts.push([]); ci++; prevShort = false; }
             const t = parts[parts.length - 1];
-            const ev = { bar: barNo + bi, dur: it.dur, rest: it.kind === 'rest', dbg: it.dbg, dir: it.dir, filled: it.filled, dotted: it.dotted, pos: it.pos.map(p => dia(clefs[v], p)).sort((a, b) => a - b), acc: it.acc || {} };
+            const ev = { bar: barNo + bi, dur: it.dur, rest: it.kind === 'rest', dbg: it.dbg, dir: it.dir, filled: it.filled, dotted: it.dotted, stacc: !!it.stacc, pos: it.pos.map(p => dia(clefs[v], p)).sort((a, b) => a - b), acc: it.acc || {} };
             voices[v].push(ev);
             const short = !ev.rest && it.dur < 1 / 4 - 1e-9, onBeat = Math.abs(pos / beat - Math.round(pos / beat)) < 1e-6;
-            const tok = ev.rest ? 'z' + durTok(it.dur, unit) : (() => { const ps = it.pos.slice().sort((a, b) => b - a).map(p => abcPitch(dia(clefs[v], p), it.acc && it.acc[p])); return (ps.length > 1 ? '[' + ps.join('') + ']' : ps[0]) + durTok(it.dur, unit); })();
+            const tok = ev.rest ? 'z' + durTok(it.dur, unit) : (() => { const ps = it.pos.slice().sort((a, b) => b - a).map(p => abcPitch(dia(clefs[v], p), it.acc && it.acc[p])); return (it.stacc ? '.' : '') + (ps.length > 1 ? '[' + ps.join('') + ']' : ps[0]) + durTok(it.dur, unit); })();
             if (t.length && short && prevShort && !onBeat) t[t.length - 1] += tok; else t.push(tok);      // no space = under one beam
             prevShort = short; pos += it.dur;
           }

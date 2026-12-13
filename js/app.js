@@ -161,6 +161,9 @@
     $('#adjust').hidden = !sc.take;
     const xml = sc.kind === 'xml';
     ['#play', '#rb-play', '#names', '#rb-names', '#fingers', '#rb-fingers', '#save-midi', '#save-abc', '#editor', '#phead'].forEach(id => { $(id).hidden = xml; });
+    // a score of one's own (read from a photo, made from sound, opened from a file) can be given its title here
+    $('#titlebox').hidden = xml || sc.origin === 'library';
+    if (document.activeElement !== $('#title-input')) $('#title-input').value = sc.title || '';
     if (!xml && document.activeElement !== $('#abc-text')) $('#abc-text').value = sc.abc;
     renderScreen();
     markShelf(); syncLevels();
@@ -876,6 +879,15 @@
     sc.abc = $('#abc-text').value; sc.title = field(sc.abc, 'T') || sc.title; sc.composer = field(sc.abc, 'C');
     stopPlay(); clearPages(); renderScreen();
   }, 350));
+
+  // the title box writes the T: line of the score
+  $('#title-input').addEventListener('input', debounce(() => {
+    const sc = state.score; if (!sc || sc.kind !== 'abc' || sc.origin === 'library') return;
+    const t = $('#title-input').value.replace(/[\r\n%]/g, ' ').trim();
+    sc.abc = /^T:.*$/m.test(sc.abc) ? sc.abc.replace(/^T:.*$/m, () => 'T:' + t) : sc.abc.replace(/^(X:.*\n)?/, m => (m || '') + 'T:' + t + '\n');
+    sc.title = t; $('#abc-text').value = sc.abc; clearPages();
+    $('#score-title').textContent = t || '無題';
+  }, 250));
 
   // ---------- A4 pages: PNG and PDF ----------
   const PW = 1654, PH = 2339, MX = 122, MT = 126, MB = 118;      // A4 at 200 dpi, about 15 mm margins

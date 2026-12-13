@@ -191,6 +191,9 @@ ul.tips{margin:0;padding-left:1.2em;color:var(--muted);font-size:13.5px}
 <style>
 .desk{margin-top:6px;padding-top:12px;border-top:1px solid var(--line);display:flex;flex-direction:column;gap:10px}
 .tools{display:flex;gap:6px;flex-wrap:wrap;align-items:center}
+.titlebox{display:flex;align-items:center;gap:8px;margin:8px 0 0;font-size:.86rem;color:var(--muted)}
+.titlebox input{flex:1;min-width:0;font:inherit;font-size:1rem;padding:8px 10px;border:1px solid var(--line);border-radius:8px;background:var(--raised);color:var(--ink)}
+.titlebox[hidden]{display:none}
 .tools .btn{padding:0 12px}
 .tools .zoom{display:inline-flex;margin-left:auto}
 .zl{align-self:center;font-size:12.5px;color:var(--muted);margin-right:8px}
@@ -257,6 +260,7 @@ input[type=range]{width:100%;accent-color:var(--felt);min-height:32px;padding:0;
     <button class="btn" id="save-mine">保存</button>
     <button class="btn primary" id="make-pages">PDF・画像</button>
   </div>
+  <label class="titlebox" id="titlebox" hidden><span>題名</span><input type="text" id="title-input" maxlength="60" autocomplete="off" enterkeyhint="done" aria-label="楽譜の題名"></label>
   <div class="msg ok" id="desk-msg" hidden></div>
 
   <details class="adjust" id="adjust" hidden>
