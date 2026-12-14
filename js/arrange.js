@@ -73,14 +73,13 @@
   }
 
   // ---------- a tidy melody ----------
-  // The lead sheets the tunes come from are written the way singers' parts are: every eighth with its own flag, the
-  // upbeat padded out to a full bar with rests, and now and then a note entered half a beat early and held over the
-  // beat where the tune itself is plain. A piano score beams the notes of a beat together, begins with the upbeat
-  // alone, and - for the tunes that are not syncopated by nature - puts such a note on the beat.
-  const SWUNG = { pops: 1, dance: 1, classic: 1 };            // kinds of music whose off-beat notes belong to them
-  const SWUNG_ID = ['whole-world', 'joshua', 'swing-low', 'down-by-the-riverside', 'let-us-break-bread', 'closer-walk', 'go-tell-it',
-    'la-paloma', 'la-golondrina', 'frankie-and-johnny', 'core-ngrato', 'amapola', 'funiculi-funicula', 'wexford-carol'];
-  A.straight = song => !SWUNG[song.g] && SWUNG_ID.indexOf(song.id) < 0;
+  // The lead sheets the tunes come from are written the way singers' parts are: every eighth with its own flag and
+  // the upbeat padded out to a full bar with rests. A piano score beams the notes of a beat together and begins with
+  // the upbeat alone. The rhythm itself is left as the source has it: the figure "short - long - short" across a beat
+  // belongs to many of these tunes (the octave leap near the end of "Joy to the World" is one). Only where the source
+  // is known to differ from the tune as it is printed everywhere is a note that enters half a beat early put on the beat.
+  const STRAIGHT_ID = ['molly-malone'];
+  A.straight = song => STRAIGHT_ID.indexOf(song.id) >= 0;
   const plain = t => [1, 2, 3, 4, 6, 8, 12, 16, 24, 32, 48].indexOf(t / 45) >= 0;      // a length one note can show (45 ticks = a thirty-second)
   function tidyBar(b, L, key, mi, carry, o) {
     if (/[(<>]/.test(b.text) || !b.notes.length) return b;      // triplets and broken rhythms stay as written
